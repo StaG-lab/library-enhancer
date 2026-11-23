@@ -868,10 +868,15 @@ const LtxCard = (() => {
             return newGrid;
         };
 
+        const nativeGridEl = mainEl.querySelector('.grid-stage:not([data-ltx-search-stage="true"]):not([data-ltx-want-stage="true"]) .grid');
+
         if (isWantView) {
             mainEl.querySelectorAll('.grid-stage[data-ltx-search-stage="true"]').forEach(el => el.remove());
             const hasWantItems = getMergedWantSet().size > 0;
-            if (!gridEl && hasWantItems) {
+            if (nativeGridEl) {
+                mainEl.querySelectorAll('.grid-stage[data-ltx-want-stage="true"]').forEach(el => el.remove());
+                gridEl = nativeGridEl;
+            } else if (!gridEl && hasWantItems) {
                 gridEl = createFallbackGridStage('ltxWantStage');
             } else if (!hasWantItems) {
                 mainEl.querySelectorAll('.grid-stage[data-ltx-want-stage="true"]').forEach(el => el.remove());
@@ -885,10 +890,15 @@ const LtxCard = (() => {
                 mainEl.querySelectorAll('article.card[data-ltx-alias-injected="true"]').forEach(el => el.remove());
                 lastInjectedSignature = '';
             }
-            gridEl = mainEl.querySelector('.grid');
+            if (nativeGridEl) {
+                mainEl.querySelectorAll('.grid-stage[data-ltx-search-stage="true"]').forEach(el => el.remove());
+                gridEl = nativeGridEl;
+            } else {
+                gridEl = mainEl.querySelector('.grid');
+            }
         }
 
-        if (gridEl && (gridEl.classList.contains('stale') || gridEl.getAttribute('aria-busy') === 'true')) {
+        if (mainEl.querySelector('.sk-replace') || (gridEl && (gridEl.classList.contains('stale') || gridEl.getAttribute('aria-busy') === 'true'))) {
             syncBarStatsAndActions(notifyFn);
             return;
         }
