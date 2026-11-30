@@ -662,11 +662,18 @@ const LtxModal = (() => {
                 const targetUrl = `https://ltxlib.dpdns.org/?q=${encodeURIComponent(code)}`;
                 let settled = false;
                 let timerId = null;
+                let fallbackTimerId = null;
                 let closedPollId = null;
+                const ch = typeof BroadcastChannel === 'function' ? new BroadcastChannel('ltx_bg_sync_v1') : null;
 
                 const cleanup = () => {
-                    window.removeEventListener('message', onMsg);
+                    window.removeEventListener('message', onWindowMsg);
+                    if (ch) {
+                        ch.onmessage = null;
+                        ch.close();
+                    }
                     if (timerId) clearTimeout(timerId);
+                    if (fallbackTimerId) clearTimeout(fallbackTimerId);
                     if (closedPollId) clearInterval(closedPollId);
                 };
 
@@ -677,21 +684,28 @@ const LtxModal = (() => {
                     resolve(result);
                 };
 
-                const onMsg = (e) => {
-                    if (e.origin !== location.origin || e.data?.type !== 'LTX_API_ITEMS_SYNC') return;
-                    const reqUrl = String(e.data.url || '');
+                const handleSyncPayload = (data) => {
+                    if (!data || data.type !== 'LTX_API_ITEMS_SYNC') return;
+                    const reqUrl = String(data.url || '');
                     let qVal = '';
                     try {
                         qVal = new URL(reqUrl, location.origin).searchParams.get('q') || '';
                     } catch (_) {}
-                    if (qVal && LtxUtil.normalizeCode(qVal) !== normTarget) return;
-                    bgSyncWinLoaded = true;
-                    const list = Array.isArray(e.data.items) ? e.data.items : [];
+                    const list = Array.isArray(data.items) ? data.items : [];
                     const matched = list.find(it => it?.code && LtxUtil.normalizeCode(it.code) === normTarget) || null;
+                    if (!matched && (!qVal || LtxUtil.normalizeCode(qVal) !== normTarget)) return;
+                    bgSyncWinLoaded = true;
                     finish({ ok: true, item: matched });
                 };
 
-                window.addEventListener('message', onMsg);
+                const onWindowMsg = (e) => {
+                    if (e.origin !== location.origin) return;
+                    handleSyncPayload(e.data);
+                };
+
+                window.addEventListener('message', onWindowMsg);
+                if (ch) ch.onmessage = (e) => handleSyncPayload(e.data);
+
                 closedPollId = setInterval(() => {
                     if (!bgSyncWin || bgSyncWin.closed) {
                         finish({ ok: false, closed: true, item: null });
@@ -700,7 +714,7 @@ const LtxModal = (() => {
 
                 timerId = setTimeout(() => {
                     finish({ ok: false, item: null });
-                }, 8000);
+                }, 9000);
 
                 if (bgSyncWinLoaded) {
                     let navigatedBySpa = false;
@@ -713,6 +727,12 @@ const LtxModal = (() => {
                     } catch (_) {}
                     if (!navigatedBySpa) {
                         win.location.href = targetUrl;
+                    } else {
+                        fallbackTimerId = setTimeout(() => {
+                            if (!settled && bgSyncWin && !bgSyncWin.closed) {
+                                try { bgSyncWin.location.href = targetUrl; } catch (_) {}
+                            }
+                        }, 3000);
                     }
                 }
             });

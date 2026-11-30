@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LTX Library Enhancer For Korean Users
 // @namespace    http://tampermonkey.net/
-// @version      1.1.17
+// @version      1.1.18
 // @description  배우 한글/영문/초성 검색, 다중 명의(대표 이름) 통합 검색, JSON/CSV 내보내기, 외부 검색 사이트(extLink) 기능
 // @author       StaGV
 // @match        https://ltxlib.dpdns.org/*
@@ -13,11 +13,11 @@
 // @grant        unsafeWindow
 // @updateURL    https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/LTX-Library-Enhancer-For-Korean.user.js
 // @downloadURL  https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/LTX-Library-Enhancer-For-Korean.user.js
-// @resource     LTX_CSS https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/css/ltx-enhancer.css?v=1.1.17
-// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/01-ltx-utils-storage.js?v=1.1.17
-// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/02-ltx-actor-avdbs.js?v=1.1.17
-// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/03-ltx-card-dom.js?v=1.1.17
-// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/04-ltx-modals.js?v=1.1.17
+// @resource     LTX_CSS https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/css/ltx-enhancer.css?v=1.1.18
+// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/01-ltx-utils-storage.js?v=1.1.18
+// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/02-ltx-actor-avdbs.js?v=1.1.18
+// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/03-ltx-card-dom.js?v=1.1.18
+// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/04-ltx-modals.js?v=1.1.18
 // @run-at       document-start
 // ==/UserScript==
 /* global DecompressionStream, LtxUtil, LtxUI, LtxActor, LtxCard, LtxIDB, LtxModal */
@@ -73,8 +73,9 @@
         }
     }
 
-    const IS_BG_SYNC_FRAME = (Boolean(window.opener) && window.name === 'ltx_bg_sync_win')
+    const IS_BG_SYNC_FRAME = (window.name === 'ltx_bg_sync_win')
         || (window.self !== window.top && window.name === 'ltx_bg_sync_frame');
+    const bgSyncChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('ltx_bg_sync_v1') : null;
 
     const origDecrypt = crypto.subtle.decrypt.bind(crypto.subtle);
     crypto.subtle.decrypt = async function (algorithm, key, data) {
@@ -90,12 +91,14 @@
                     }
                     const parsed = JSON.parse(decoder.decode(plainBuffer));
                     if (IS_BG_SYNC_FRAME) {
-                        const syncTarget = (window.opener && !window.opener.closed) ? window.opener : window.top;
-                        syncTarget.postMessage({
+                        const payload = {
                             type: 'LTX_API_ITEMS_SYNC',
                             url: aad[4],
                             items: Array.isArray(parsed?.items) ? parsed.items : []
-                        }, location.origin);
+                        };
+                        if (bgSyncChannel) bgSyncChannel.postMessage(payload);
+                        const syncTarget = (window.opener && !window.opener.closed) ? window.opener : (window.self !== window.top ? window.top : null);
+                        if (syncTarget) syncTarget.postMessage(payload, location.origin);
                     } else {
                         mergeResponseData(parsed);
                     }
