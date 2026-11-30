@@ -1245,3 +1245,64 @@ dialog.viewer[data-ltx-user-viewer="true"] p b {
         width: 100%;
     }
 }
+
+.ltx-nodata-ext-popover {
+    position: fixed;
+    z-index: 100010;
+    min-width: 180px;
+    max-width: 260px;
+    max-height: 280px;
+    overflow-y: auto;
+    padding: 6px;
+    border-radius: 8px;
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    background: #0f172a;
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+}
+
+.ltx-nodata-ext-head {
+    padding: 4px 6px 6px;
+    margin-bottom: 4px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: #94a3b8;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ltx-nodata-ext-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.ltx-nodata-ext-item {
+    display: block;
+    width: 100%;
+    padding: 5px 8px;
+    border: none;
+    border-radius: 5px;
+    background: transparent;
+    color: #e2e8f0;
+    font-size: 0.78rem;
+    text-align: left;
+    cursor: pointer;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    transition: background-color 0.12s, color 0.12s;
+}
+
+.ltx-nodata-ext-item:hover {
+    background: rgba(56, 189, 248, 0.18);
+    color: #ffffff;
+}
+
+.ltx-nodata-ext-empty {
+    padding: 8px 6px;
+    font-size: 0.75rem;
+    color: #94a3b8;
+    text-align: center;
+}

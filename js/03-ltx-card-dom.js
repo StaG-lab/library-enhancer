@@ -26,6 +26,7 @@ const LtxCard = (() => {
         LtxUtil.store.set(EXT_SITES_CACHE_KEY, extSites);
         updateExtSitesCountUI();
         rebuildAllCardExtMenus();
+        syncMovieQuickActsExtLinks();
     }
 
     function updateExtSitesCountUI() {
@@ -56,7 +57,7 @@ const LtxCard = (() => {
 
     function buildSearchUrl(tpl, code) {
         const enc = encodeURIComponent(code);
-        return /\{code\}/i.test(tpl) ? tpl.replace(/\{code\}/gi, enc) : `${tpl}${enc}`;
+        return /\{code\}|\{jName\}/i.test(tpl) ? tpl.replace(/\{code\}|\{jName\}/gi, enc) : `${tpl}${enc}`;
     }
 
     function formatExtSiteLabel(name) {
@@ -1389,11 +1390,64 @@ const LtxCard = (() => {
         listContainer.appendChild(frag);
     }
 
+    function syncMovieQuickActsExtLinks() {
+        if (!location.pathname.startsWith('/movie/')) return;
+        const quickActs = document.querySelector('div.quick-acts');
+        if (!quickActs) return;
+
+        const pathMatch = location.pathname.match(/^\/movie\/([^/?#]+)/i);
+        const code = decodeURIComponent(pathMatch ? pathMatch[1] : '').trim();
+        if (!code) return;
+
+        const visible = extSites.slice(0, MAX_EXT_SITES);
+        const sig = `${code}::${visible.map(s => `${s.name}|${s.urlTemplate}`).join(',')}`;
+        if (quickActs.dataset.ltxQuickExtSig === sig && (visible.length === 0 || quickActs.querySelector('.ltx-quick-ext-btn'))) {
+            return;
+        }
+
+        quickActs.querySelectorAll('.ltx-quick-ext-btn').forEach(el => el.remove());
+
+        for (const site of visible) {
+            const link = document.createElement('a');
+            link.className = 'q-btn ltx-quick-ext-btn';
+            copyScopeAttributes(quickActs, link);
+            link.href = buildSearchUrl(site.urlTemplate, code);
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            link.title = `${site.name}에서 ${code} 검색`;
+
+            const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            copyScopeAttributes(quickActs, svg);
+            svg.setAttribute('class', 'icon');
+            svg.setAttribute('width', '14');
+            svg.setAttribute('height', '14');
+            svg.setAttribute('viewBox', '0 0 24 24');
+            svg.setAttribute('fill', 'none');
+            svg.setAttribute('stroke', 'currentColor');
+            svg.setAttribute('stroke-width', '2');
+            svg.setAttribute('stroke-linecap', 'round');
+            svg.setAttribute('stroke-linejoin', 'round');
+            svg.setAttribute('aria-hidden', 'true');
+            svg.innerHTML = '<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line>';
+
+            const span = document.createElement('span');
+            copyScopeAttributes(quickActs, span);
+            span.textContent = formatExtSiteLabel(site.name);
+
+            link.appendChild(svg);
+            link.appendChild(span);
+            quickActs.appendChild(link);
+        }
+
+        quickActs.dataset.ltxQuickExtSig = sig;
+    }
+
     return {
         MAX_EXT_SITES,
         getExtSites: () => extSites,
         setExtSites: (next) => { extSites = next; saveExtSites(); },
         saveExtSites,
+        buildSearchUrl,
         updateExtSitesCountUI,
         mergeExtSites,
         resetExtSites,
@@ -1408,6 +1462,7 @@ const LtxCard = (() => {
         injectAliasActorCards,
         syncActorPanelUserActors,
         syncBarStatsAndActions,
-        syncSaveWantDialogItems
+        syncSaveWantDialogItems,
+        syncMovieQuickActsExtLinks
     };
 })();

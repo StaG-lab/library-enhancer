@@ -17,6 +17,31 @@ const LtxModal = (() => {
         deps = { ...deps, ...options };
     }
 
+    const popupWindows = {};
+    function openSinglePopup(winName, url, w, h, e) {
+        if (e && (e.ctrlKey || e.metaKey || e.shiftKey)) {
+            window.open(url, '_blank', 'noopener,noreferrer');
+            return;
+        }
+        const existing = popupWindows[winName];
+        if (existing && !existing.closed) {
+            try {
+                existing.location.href = url;
+                existing.focus();
+                return;
+            } catch (_) {}
+        }
+        const left = Math.max(0, Math.round((window.screen.width - w) / 2));
+        const top = Math.max(0, Math.round((window.screen.height - h) / 2));
+        const pop = window.open(url, winName, `popup=yes,width=${w},height=${h},left=${left},top=${top},resizable=yes,scrollbars=yes`);
+        if (pop) {
+            popupWindows[winName] = pop;
+            pop.focus();
+        } else {
+            window.open(url, '_blank', 'noopener,noreferrer');
+        }
+    }
+
     // 1. AVDBS 배우 캐시 / 스킵 / 무시 3탭 통합 관리 모달
     function openActorManagerModal(defaultTab = 'cached') {
         const PAGE_SIZE = 50;
@@ -78,6 +103,91 @@ const LtxModal = (() => {
         const batchLookupBtn = modal.querySelector('.ltx-modal-batch-btn');
         const repBanner = modal.querySelector('.ltx-rep-filter-banner');
         let filteredJNames = [];
+
+        const extPopover = document.createElement('div');
+        extPopover.className = 'ltx-nodata-ext-popover';
+        extPopover.style.display = 'none';
+        modal.appendChild(extPopover);
+        let extPopoverAnchor = null;
+
+        function closeExtPopover() {
+            extPopover.style.display = 'none';
+            extPopover.innerHTML = '';
+            extPopoverAnchor = null;
+        }
+
+        function openExtPopoverForBtn(btn, jName) {
+            if (extPopover.style.display !== 'none' && extPopoverAnchor === btn) {
+                closeExtPopover();
+                return;
+            }
+            extPopoverAnchor = btn;
+            extPopover.innerHTML = '';
+
+            const head = document.createElement('div');
+            head.className = 'ltx-nodata-ext-head';
+            head.textContent = `${jName} · extLink`;
+            extPopover.appendChild(head);
+
+            const sites = LtxCard.getExtSites();
+            if (!sites.length) {
+                const empty = document.createElement('div');
+                empty.className = 'ltx-nodata-ext-empty';
+                empty.textContent = '등록된 extLink 사이트 없음';
+                extPopover.appendChild(empty);
+            } else {
+                const listWrap = document.createElement('div');
+                listWrap.className = 'ltx-nodata-ext-list';
+                for (const site of sites) {
+                    const targetUrl = LtxCard.buildSearchUrl(site.urlTemplate, jName);
+                    const itemBtn = document.createElement('button');
+                    itemBtn.type = 'button';
+                    itemBtn.className = 'ltx-nodata-ext-item';
+                    itemBtn.title = `${targetUrl} (클릭: 단일 팝업 / Ctrl·휠클릭: 새 탭)`;
+                    itemBtn.textContent = site.name;
+                    itemBtn.addEventListener('click', (e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        openSinglePopup('ltx_nodata_ext_popup', targetUrl, 960, 760, e);
+                        closeExtPopover();
+                    });
+                    itemBtn.addEventListener('mousedown', (e) => {
+                        if (e.button === 1) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            window.open(targetUrl, '_blank', 'noopener,noreferrer');
+                            closeExtPopover();
+                        }
+                    });
+                    itemBtn.addEventListener('auxclick', (e) => {
+                        if (e.button === 1) { e.preventDefault(); e.stopPropagation(); }
+                    });
+                    listWrap.appendChild(itemBtn);
+                }
+                extPopover.appendChild(listWrap);
+            }
+
+            extPopover.style.visibility = 'hidden';
+            extPopover.style.display = 'block';
+            const rect = btn.getBoundingClientRect();
+            const popW = extPopover.offsetWidth || 200;
+            const popH = extPopover.offsetHeight || 160;
+            let top = rect.bottom + 4;
+            if (top + popH > window.innerHeight - 12) {
+                top = Math.max(8, rect.top - popH - 4);
+            }
+            const left = Math.max(8, Math.min(rect.left, window.innerWidth - popW - 12));
+            extPopover.style.left = `${left}px`;
+            extPopover.style.top = `${top}px`;
+            extPopover.style.visibility = 'visible';
+        }
+
+        modal.addEventListener('click', (e) => {
+            if (extPopover.style.display !== 'none' && !extPopover.contains(e.target) && !e.target.closest('.ltx-avbase-link-btn')) {
+                closeExtPopover();
+            }
+        });
+        bodyEl.addEventListener('scroll', closeExtPopover, { passive: true });
 
         const resetPage = () => { page = 1; sliceLimit = PAGE_SIZE; bodyEl.scrollTop = 0; };
         const toggleRepFilter = (rep) => { filterRep = (filterRep === rep) ? '' : rep; resetPage(); renderList(); };
@@ -193,6 +303,7 @@ const LtxModal = (() => {
         }
 
         function renderList() {
+            closeExtPopover();
             modal.querySelector('[data-tab="cached"]').textContent = `저장된 배우 캐시 (${LtxActor.actorCache.size})`;
             modal.querySelector('[data-tab="nodata"]').textContent = `no-data 스킵 목록 (${LtxActor.noDataCache.size})`;
             modal.querySelector('[data-tab="ignored"]').textContent = `무시된 배우 (${LtxActor.ignoredCache.size})`;
@@ -270,14 +381,13 @@ const LtxModal = (() => {
                 for (const jName of list.slice(start, end)) {
                     const row = document.createElement('div');
                     row.className = 'ltx-actor-row';
-                    const avbaseUrl = `https://www.avbase.net/talents/${encodeURIComponent(jName)}`;
 
                     row.innerHTML = `
                         <input type="checkbox" class="ltx-row-select-chk" data-jname="${LtxUtil.escapeHtml(jName)}" ${selected.has(jName) ? 'checked' : ''} />
                         <div class="ltx-actor-name-cell">
                             <div class="ltx-actor-jname-line">
                                 <div class="ltx-actor-jname" title="${LtxUtil.escapeHtml(jName)}">${LtxUtil.escapeHtml(jName)}</div>
-                                <button type="button" class="ltx-avbase-link-btn" title="좌클릭: AVBASE('${LtxUtil.escapeHtml(jName)}') 팝업 | 휠클릭: Google 번역 새 탭">
+                                <button type="button" class="ltx-avbase-link-btn" title="좌클릭: extLink 사이트 선택 팝업 | 휠클릭: 이름 복사 + Google 번역 새 탭">
                                     <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                         <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
                                         <polyline points="15 3 21 3 21 9"></polyline>
@@ -303,52 +413,47 @@ const LtxModal = (() => {
                         </div>
                     `;
 
-                    // AVBASE 팝업 (좌클릭) & Google 번역 새 탭 (휠클릭)
+                    // 일본어 이름 클립보드 복사 버튼
+                    const copyBtn = row.querySelector('.ltx-jname-copy-btn');
+                    const defaultCopySvg = copyBtn ? copyBtn.innerHTML : '';
+                    const showCopiedFeedback = () => {
+                        if (!copyBtn) return;
+                        copyBtn.classList.add('copied');
+                        copyBtn.innerHTML = `<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
+                        setTimeout(() => {
+                            if (document.body.contains(copyBtn)) {
+                                copyBtn.classList.remove('copied');
+                                copyBtn.innerHTML = defaultCopySvg;
+                            }
+                        }, 1200);
+                    };
+                    if (copyBtn) {
+                        copyBtn.addEventListener('click', async (e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            if (await LtxUtil.copyText(jName)) showCopiedFeedback();
+                        });
+                    }
+
+                    // extLink 목록 팝업 (좌클릭) & 이름 복사 + Google 번역 새 탭 (휠클릭)
                     const avbaseBtn = row.querySelector('.ltx-avbase-link-btn');
                     if (avbaseBtn) {
                         avbaseBtn.addEventListener('click', (e) => {
                             e.preventDefault();
                             e.stopPropagation();
-                            if (e.ctrlKey || e.metaKey || e.shiftKey) {
-                                window.open(avbaseUrl, '_blank', 'noopener,noreferrer');
-                                return;
-                            }
-                            const w = 960, h = 760;
-                            const left = Math.max(0, Math.round((window.screen.width - w) / 2));
-                            const top = Math.max(0, Math.round((window.screen.height - h) / 2));
-                            const pop = window.open(avbaseUrl, 'ltx_avbase_preview', `popup=yes,width=${w},height=${h},left=${left},top=${top},resizable=yes,scrollbars=yes`);
-                            pop ? pop.focus() : window.open(avbaseUrl, '_blank', 'noopener,noreferrer');
+                            openExtPopoverForBtn(avbaseBtn, jName);
                         });
 
                         avbaseBtn.addEventListener('mousedown', (e) => {
                             if (e.button === 1) {
                                 e.preventDefault();
                                 e.stopPropagation();
+                                LtxUtil.copyText(jName).then((ok) => { if (ok) showCopiedFeedback(); });
                                 window.open('https://translate.google.co.kr/?sl=ja&tl=ko&op=translate', '_blank', 'noopener,noreferrer');
                             }
                         });
                         avbaseBtn.addEventListener('auxclick', (e) => {
                             if (e.button === 1) { e.preventDefault(); e.stopPropagation(); }
-                        });
-                    }
-
-                    // 일본어 이름 클립보드 복사 버튼
-                    const copyBtn = row.querySelector('.ltx-jname-copy-btn');
-                    if (copyBtn) {
-                        const defaultSvg = copyBtn.innerHTML;
-                        copyBtn.addEventListener('click', async (e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            if (await LtxUtil.copyText(jName)) {
-                                copyBtn.classList.add('copied');
-                                copyBtn.innerHTML = `<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
-                                setTimeout(() => {
-                                    if (document.body.contains(copyBtn)) {
-                                        copyBtn.classList.remove('copied');
-                                        copyBtn.innerHTML = defaultSvg;
-                                    }
-                                }, 1200);
-                            }
                         });
                     }
 
@@ -478,27 +583,8 @@ const LtxModal = (() => {
         renderSites();
     }
 
-    const AUDIT_POPUP_SITES = [
-        { name: 'JavLibrary', buildUrl: (c) => `https://www.javlibrary.com/en/vl_searchbyid.php?keyword=${encodeURIComponent(c)}` },
-        { name: 'AVBASE', buildUrl: (c) => `https://www.avbase.net/works?q=${encodeURIComponent(c)}` },
-        { name: 'AVDBS', buildUrl: (c) => `https://www.avdbs.com/menu/search.php?kwd=${encodeURIComponent(c)}&seq=118479501&tab=2` },
-        { name: 'ShiroutoWiki', buildUrl: (c) => `https://shiroutowiki.work/?s=${encodeURIComponent(c)}` },
-        { name: 'AV-Actress', buildUrl: (c) => `https://av-actress-star.com/list.php?q=${encodeURIComponent(c)}` },
-        { name: 'HDBlog', buildUrl: (c) => `https://hdblog.me/?s=${encodeURIComponent(c)}` },
-        { name: 'Konodare', buildUrl: (c) => `https://konodare.wew.jp/?s=${encodeURIComponent(c)}` }
-    ];
-
     function openAuditSearchPopup(url, e) {
-        if (e && (e.ctrlKey || e.metaKey || e.shiftKey)) {
-            window.open(url, '_blank', 'noopener,noreferrer');
-            return;
-        }
-        const w = 1040, h = 780;
-        const left = Math.max(0, Math.round((window.screen.width - w) / 2));
-        const top = Math.max(0, Math.round((window.screen.height - h) / 2));
-        const pop = window.open(url, 'ltx_audit_lookup_popup', `popup=yes,width=${w},height=${h},left=${left},top=${top},resizable=yes,scrollbars=yes`);
-        if (pop) pop.focus();
-        else window.open(url, '_blank', 'noopener,noreferrer');
+        openSinglePopup('ltx_audit_lookup_popup', url, 1040, 780, e);
     }
 
     // 3.누락 데이터 점검 및 정리 모달
@@ -540,9 +626,13 @@ const LtxModal = (() => {
             const panel = document.createElement('div');
             panel.className = 'ltx-audit-edit-panel';
 
-            const popupBtnsHtml = AUDIT_POPUP_SITES.map((s, idx) =>
-                `<button type="button" class="ltx-mini-btn ltx-audit-site-btn" data-site-idx="${idx}" title="${LtxUtil.escapeHtml(s.buildUrl(item.code))} (클릭: 팝업 / Ctrl·휠클릭: 새 탭)">${LtxUtil.escapeHtml(s.name)}</button>`
-            ).join('');
+            const extSites = LtxCard.getExtSites();
+            const popupBtnsHtml = extSites.length
+                ? extSites.map((s, idx) => {
+                    const targetUrl = LtxCard.buildSearchUrl(s.urlTemplate, item.code);
+                    return `<button type="button" class="ltx-mini-btn ltx-audit-site-btn" data-site-idx="${idx}" title="${LtxUtil.escapeHtml(targetUrl)} (클릭: 팝업 / Ctrl·휠클릭: 새 탭)">${LtxUtil.escapeHtml(s.name)}</button>`;
+                }).join('')
+                : `<span class="ltx-ext-empty">등록된 extLink 사이트 없음</span>`;
 
             panel.innerHTML = `
                 <div class="ltx-audit-popup-bar">
@@ -588,9 +678,9 @@ const LtxModal = (() => {
 
             // 외부 사이트 팝업 버튼 바인딩
             panel.querySelectorAll('.ltx-audit-site-btn').forEach(btn => {
-                const site = AUDIT_POPUP_SITES[Number(btn.dataset.siteIdx)];
+                const site = extSites[Number(btn.dataset.siteIdx)];
                 if (!site) return;
-                const targetUrl = site.buildUrl(item.code);
+                const targetUrl = LtxCard.buildSearchUrl(site.urlTemplate, item.code);
                 btn.addEventListener('click', (e) => {
                     e.preventDefault();
                     e.stopPropagation();

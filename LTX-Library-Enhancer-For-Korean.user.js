@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LTX Library Enhancer For Korean Users
 // @namespace    http://tampermonkey.net/
-// @version      1.1.14
+// @version      1.1.15
 // @description  배우 한글/영문/초성 검색, 다중 명의(대표 이름) 통합 검색, JSON/CSV 내보내기, 외부 검색 사이트(extLink) 기능
 // @author       You
 // @match        https://ltxlib.dpdns.org/*
@@ -13,11 +13,11 @@
 // @grant        unsafeWindow
 // @updateURL    https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/LTX-Library-Enhancer-For-Korean.user.js
 // @downloadURL  https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/LTX-Library-Enhancer-For-Korean.user.js
-// @resource     LTX_CSS https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/css/ltx-enhancer.css?v=1.1.14
-// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/01-ltx-utils-storage.js?v=1.1.14
-// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/02-ltx-actor-avdbs.js?v=1.1.14
-// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/03-ltx-card-dom.js?v=1.1.14
-// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/04-ltx-modals.js?v=1.1.14
+// @resource     LTX_CSS https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/css/ltx-enhancer.css?v=1.1.15
+// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/01-ltx-utils-storage.js?v=1.1.15
+// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/02-ltx-actor-avdbs.js?v=1.1.15
+// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/03-ltx-card-dom.js?v=1.1.15
+// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/04-ltx-modals.js?v=1.1.15
 // @run-at       document-start
 // ==/UserScript==
 /* global DecompressionStream, LtxUtil, LtxUI, LtxActor, LtxCard, LtxIDB, LtxModal */
@@ -237,7 +237,9 @@
         if (scrollLabel) scrollLabel.textContent = isAutoScrolling ? '자동 스크롤 정지' : '자동 스크롤 (완료 시 자동 저장)';
         if (!mainBtn || !labelEl) return;
         mainBtn.classList.toggle('scrolling', isAutoScrolling);
-        const cnt = `${LtxIDB.items.size}/${latestTotal || 0}`;
+        const cachedSize = LtxIDB.items.size;
+        const displayTotal = Math.max(cachedSize, latestTotal || 0);
+        const cnt = `${cachedSize}/${displayTotal}`;
         labelEl.textContent = tempText ? `${tempText} (${cnt})` : isAutoScrolling ? `스크롤 중… ${cnt}` : `데이터로드 ${cnt}`;
     }
 
@@ -421,6 +423,7 @@
         LtxCard.syncBarStatsAndActions(flashStatus);
         LtxCard.syncHeaderWantCounter();
         LtxCard.syncSaveWantDialogItems();
+        LtxCard.syncMovieQuickActsExtLinks();
     }
 
     function init() {
