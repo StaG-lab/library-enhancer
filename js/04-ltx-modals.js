@@ -606,11 +606,13 @@ const LtxModal = (() => {
                 </div>
                 <div class="ltx-modal-toolbar">
                     <input type="text" class="ltx-modal-search" id="idb-audit-search" placeholder="품번(code) 또는 제목 검색…" />
+                    <button type="button" class="ltx-modal-action-btn primary" id="idb-sync-all" title="현재 필터의 누락 작품들을 서버(?q=품번)에서 백그라운드로 조회해 갱신된 데이터를 업데이트">누락 일괄 업데이트</button>
                     <button type="button" class="ltx-modal-action-btn" id="idb-user-backup" title="사용자가 직접 입력·수정한 데이터만 JSON으로 백업">직접 입력 백업 (<span id="idb-user-cnt">0</span>)</button>
                     <button type="button" class="ltx-modal-action-btn" id="idb-user-restore" title="백업한 직접 입력 데이터(JSON) 복원">직접 입력 복원</button>
                     <button type="button" class="ltx-modal-action-btn warning" id="idb-del-sel">선택 삭제 (<span id="idb-sel-cnt">0</span>)</button>
                     <button type="button" class="ltx-modal-action-btn danger" id="idb-del-all" style="color:#f87171;">현재 필터 전체 삭제</button>
                 </div>
+                <div class="ltx-audit-sync-status" id="idb-sync-status" style="display:none;"></div>
                 <div class="ltx-modal-body" id="idb-audit-body"></div>
             `
         });
@@ -618,7 +620,138 @@ const LtxModal = (() => {
         const bodyEl = modal.querySelector('#idb-audit-body');
         const selCntEl = modal.querySelector('#idb-sel-cnt');
         const userCntEl = modal.querySelector('#idb-user-cnt');
+        const syncAllBtn = modal.querySelector('#idb-sync-all');
+        const syncStatusEl = modal.querySelector('#idb-sync-status');
         let currentFiltered = [];
+        let isBatchSyncing = false;
+        let batchSyncAborted = false;
+        let syncingSingleCode = null;
+        let bgSyncFrame = null;
+
+        function destroyBgSyncFrame() {
+            if (bgSyncFrame) {
+                bgSyncFrame.remove();
+                bgSyncFrame = null;
+            }
+        }
+
+        function ensureBgSyncFrame() {
+            if (bgSyncFrame && document.body.contains(bgSyncFrame)) return bgSyncFrame;
+            bgSyncFrame = document.createElement('iframe');
+            bgSyncFrame.name = 'ltx_bg_sync_frame';
+            bgSyncFrame.setAttribute('aria-hidden', 'true');
+            bgSyncFrame.style.cssText = 'position:fixed;width:0;height:0;opacity:0;pointer-events:none;border:0;left:-9999px;top:-9999px;';
+            document.body.appendChild(bgSyncFrame);
+            return bgSyncFrame;
+        }
+
+        function fetchServerItemViaBgFrame(code) {
+            return new Promise((resolve) => {
+                const frame = ensureBgSyncFrame();
+                const normTarget = LtxUtil.normalizeCode(code);
+                const targetUrl = `https://ltxlib.dpdns.org/?q=${encodeURIComponent(code)}`;
+                let settled = false;
+                let timerId = null;
+
+                const cleanup = () => {
+                    window.removeEventListener('message', onMsg);
+                    if (timerId) clearTimeout(timerId);
+                };
+
+                const finish = (items) => {
+                    if (settled) return;
+                    settled = true;
+                    cleanup();
+                    const list = Array.isArray(items) ? items : [];
+                    const matched = list.find(it => it?.code && LtxUtil.normalizeCode(it.code) === normTarget) || null;
+                    resolve({ ok: true, item: matched });
+                };
+
+                const onMsg = (e) => {
+                    if (e.origin !== location.origin || e.data?.type !== 'LTX_API_ITEMS_SYNC') return;
+                    const reqUrl = String(e.data.url || '');
+                    let qVal = '';
+                    try {
+                        qVal = new URL(reqUrl, location.origin).searchParams.get('q') || '';
+                    } catch (_) {}
+                    if (qVal && LtxUtil.normalizeCode(qVal) !== normTarget) return;
+                    finish(e.data.items);
+                };
+
+                window.addEventListener('message', onMsg);
+                timerId = setTimeout(() => {
+                    if (settled) return;
+                    settled = true;
+                    cleanup();
+                    resolve({ ok: false, item: null });
+                }, 8000);
+
+                let navigatedBySpa = false;
+                try {
+                    const cw = frame.contentWindow;
+                    if (frame.dataset.loaded === '1' && cw && cw.location && cw.location.origin === location.origin) {
+                        cw.history.pushState(null, '', `/?q=${encodeURIComponent(code)}`);
+                        cw.dispatchEvent(new cw.PopStateEvent('popstate'));
+                        navigatedBySpa = true;
+                    }
+                } catch (_) {}
+
+                if (!navigatedBySpa) {
+                    frame.dataset.loaded = '1';
+                    frame.src = targetUrl;
+                }
+            });
+        }
+
+        async function applyServerItemUpdate(code, serverItem) {
+            if (!serverItem || !serverItem.code) return false;
+            const prev = LtxIDB.items.get(code) || {};
+            const isUserEdited = Boolean(LtxIDB.getUserEditedMap()[code]);
+            const next = { ...prev };
+            let changed = false;
+
+            for (const [k, v] of Object.entries(serverItem)) {
+                if (v === null || v === undefined) continue;
+                const isStrEmpty = typeof v === 'string' && v.trim() === '';
+                const isArrEmpty = Array.isArray(v) && v.length === 0;
+                if (isStrEmpty || isArrEmpty) continue;
+
+                const prevVal = prev[k];
+                const prevEmpty = prevVal === null || prevVal === undefined
+                    || (typeof prevVal === 'string' && prevVal.trim() === '')
+                    || (Array.isArray(prevVal) && prevVal.length === 0);
+
+                if (prevEmpty) {
+                    next[k] = v;
+                    changed = true;
+                } else if (!isUserEdited && JSON.stringify(prevVal) !== JSON.stringify(v)) {
+                    next[k] = v;
+                    changed = true;
+                }
+            }
+
+            if (!changed) return false;
+
+            next.code = code;
+            LtxIDB.items.set(code, next);
+            LtxIDB.queueUpsert(next);
+            await LtxIDB.flushUpserts();
+
+            if (typeof LtxActor !== 'undefined' && Array.isArray(next.actors)) {
+                for (const actor of next.actors) {
+                    if (actor && !LtxActor.actorCache.has(actor) && !LtxActor.noDataCache.has(actor) && !LtxActor.ignoredCache.has(actor)) {
+                        LtxActor.enqueueLookup(actor, false);
+                    }
+                }
+            }
+            return true;
+        }
+
+        function setSyncStatusHtml(html, isError = false) {
+            syncStatusEl.style.display = 'block';
+            syncStatusEl.classList.toggle('is-error', isError);
+            syncStatusEl.innerHTML = html;
+        }
 
         function buildEditPanel(item, ml, ma, mc) {
             const mt = !item.title || !String(item.title).trim();
@@ -912,11 +1045,41 @@ const LtxModal = (() => {
                         </div>
                     </div>
                     <div style="display:flex;align-items:center;gap:6px;flex:none;">
+                        <button type="button" class="ltx-mini-btn sync-one" ${(isBatchSyncing || syncingSingleCode === item.code) ? 'disabled' : ''} title="서버(?q=${LtxUtil.escapeHtml(item.code)})에서 최신 데이터 확인 및 업데이트">${syncingSingleCode === item.code ? '확인 중…' : '업데이트'}</button>
                         <button type="button" class="ltx-mini-btn edit">${editingCode === item.code ? '닫기' : '편집'}</button>
                         <button type="button" class="ltx-mini-btn danger">DB 삭제</button>
                     </div>
                 `;
                 row.querySelector('.ltx-row-select-chk').addEventListener('change', (e) => { e.target.checked ? selectedCodes.add(item.code) : selectedCodes.delete(item.code); selCntEl.textContent = String(selectedCodes.size); });
+                row.querySelector('.sync-one').addEventListener('click', async () => {
+                    if (isBatchSyncing || syncingSingleCode) return;
+                    syncingSingleCode = item.code;
+                    renderAudit();
+                    setSyncStatusHtml(`<span><strong>${LtxUtil.escapeHtml(item.code)}</strong> 서버 데이터 확인 중…</span>`);
+                    try {
+                        const res = await fetchServerItemViaBgFrame(item.code);
+                        if (!res.ok) {
+                            setSyncStatusHtml(`<span><strong>${LtxUtil.escapeHtml(item.code)}</strong> 서버 응답 시간 초과 또는 실패</span>`, true);
+                        } else if (!res.item) {
+                            setSyncStatusHtml(`<span><strong>${LtxUtil.escapeHtml(item.code)}</strong> 서버에서 일치하는 항목을 찾지 못했습니다.</span>`);
+                        } else {
+                            const updated = await applyServerItemUpdate(item.code, res.item);
+                            if (updated) {
+                                LtxCard.refreshUserPatchedCards?.();
+                                LtxActor.refreshAllTagNames?.();
+                                deps.updateMainBtnFn?.();
+                                setSyncStatusHtml(`<span><strong>${LtxUtil.escapeHtml(item.code)}</strong> 서버 데이터로 로컬 DB 갱신 완료</span>`);
+                                deps.notifyFn?.(`${item.code} 업데이트 완료`);
+                            } else {
+                                setSyncStatusHtml(`<span><strong>${LtxUtil.escapeHtml(item.code)}</strong> 서버에 새로 추가된 데이터가 없습니다.</span>`);
+                            }
+                        }
+                    } finally {
+                        destroyBgSyncFrame();
+                        syncingSingleCode = null;
+                        if (document.body.contains(modal)) renderAudit();
+                    }
+                });
                 row.querySelector('.edit').addEventListener('click', () => {
                     editingCode = (editingCode === item.code) ? null : item.code;
                     renderAudit();
@@ -947,6 +1110,71 @@ const LtxModal = (() => {
             renderAudit();
         }));
         modal.querySelector('#idb-audit-search').addEventListener('input', (e) => { query = e.target.value.trim(); renderAudit(); });
+        syncAllBtn.addEventListener('click', async () => {
+            if (isBatchSyncing) {
+                batchSyncAborted = true;
+                syncAllBtn.disabled = true;
+                syncAllBtn.textContent = '중지 중…';
+                return;
+            }
+            const targets = currentFiltered.map(x => x.item.code);
+            if (!targets.length) { alert('업데이트할 누락 작품이 없습니다.'); return; }
+
+            isBatchSyncing = true;
+            batchSyncAborted = false;
+            syncAllBtn.textContent = '업데이트 중지';
+            syncAllBtn.classList.remove('primary');
+            syncAllBtn.classList.add('danger');
+            renderAudit();
+
+            let done = 0, updatedCnt = 0, unchangedCnt = 0, failCnt = 0;
+            try {
+                for (const code of targets) {
+                    if (batchSyncAborted || !document.body.contains(modal)) break;
+                    const pct = Math.round((done / targets.length) * 100);
+                    setSyncStatusHtml(`
+                        <div class="ltx-audit-sync-row">
+                            <span>서버 확인 중: <strong>${done + 1} / ${targets.length}</strong> (갱신 ${updatedCnt} · 변경없음 ${unchangedCnt}${failCnt ? ` · 실패 ${failCnt}` : ''}) — <code>${LtxUtil.escapeHtml(code)}</code></span>
+                            <span>${pct}%</span>
+                        </div>
+                        <div class="ltx-audit-sync-bar"><div class="ltx-audit-sync-fill" style="width:${pct}%"></div></div>
+                    `);
+                    const res = await fetchServerItemViaBgFrame(code);
+                    if (!res.ok) {
+                        failCnt++;
+                    } else if (res.item && await applyServerItemUpdate(code, res.item)) {
+                        updatedCnt++;
+                    } else {
+                        unchangedCnt++;
+                    }
+                    done++;
+                }
+            } finally {
+                destroyBgSyncFrame();
+                isBatchSyncing = false;
+                syncAllBtn.disabled = false;
+                syncAllBtn.textContent = '누락 일괄 업데이트';
+                syncAllBtn.classList.remove('danger');
+                syncAllBtn.classList.add('primary');
+                if (document.body.contains(modal)) {
+                    const statusLabel = batchSyncAborted ? '중지됨' : '완료';
+                    setSyncStatusHtml(`
+                        <div class="ltx-audit-sync-row">
+                            <span>일괄 업데이트 ${statusLabel}: 총 <strong>${done} / ${targets.length}</strong>건 (갱신 <strong>${updatedCnt}</strong> · 변경없음 ${unchangedCnt}${failCnt ? ` · 실패 ${failCnt}` : ''})</span>
+                            <span>${Math.round((done / targets.length) * 100)}%</span>
+                        </div>
+                        <div class="ltx-audit-sync-bar"><div class="ltx-audit-sync-fill" style="width:${Math.round((done / targets.length) * 100)}%"></div></div>
+                    `);
+                    if (updatedCnt > 0) {
+                        LtxCard.refreshUserPatchedCards?.();
+                        LtxActor.refreshAllTagNames?.();
+                        deps.updateMainBtnFn?.();
+                    }
+                    deps.notifyFn?.(`누락 일괄 업데이트 ${statusLabel} (갱신 ${updatedCnt}건)`);
+                    renderAudit();
+                }
+            }
+        });
         modal.querySelector('#idb-user-backup').addEventListener('click', () => {
             const payload = LtxIDB.exportUserEditedPayload();
             if (!payload.count) { alert('백업할 직접 입력 데이터가 없습니다.'); return; }
@@ -999,7 +1227,8 @@ const LtxModal = (() => {
     // 4. 한글 / 영문 / 초성 배우 자동완성 검색 모달 (Ctrl+K)
     function openActorKoEnSearchModal(targetInput) {
         const resolvedInput = targetInput || document.querySelector('.side .head input[type="search"], .search-wrap input[type="search"]');
-        let selectedIndex = 0, currentMatches = [], insertMode = LtxActor.getSearchInsertMode();
+        const KOEN_PAGE_SIZE = 30;
+        let selectedIndex = 0, allMatches = [], currentMatches = [], visibleLimit = KOEN_PAGE_SIZE, insertMode = LtxActor.getSearchInsertMode();
 
         const { modal } = LtxUI.createModal({
             title: '한글 / 영문 / 초성 배우 검색',
@@ -1047,45 +1276,10 @@ const LtxModal = (() => {
             requestAnimationFrame(() => resolvedInput.focus());
         }
 
-        function renderAutocomplete() {
-            const raw = searchInput.value.trim(), qL = raw.toLowerCase(), qC = qL.replace(/\s+/g, ''), useCho = LtxUtil.isChosungQuery(raw);
-            resultsEl.innerHTML = '';
-            const all = Array.from(LtxActor.actorCache.values());
-            if (!all.length) { resultsEl.innerHTML = `<div class="ltx-modal-empty">저장된 배우 캐시가 없습니다.</div>`; currentMatches = []; return; }
-
-            if (!raw) {
-                currentMatches = all.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 30);
-            } else {
-                const scoreMap = new Map(), matchedReps = new Set();
-                for (const it of all) {
-                    const score = Math.max(
-                        LtxUtil.matchStringOrChosung(it.kName, qL, qC, useCho),
-                        LtxUtil.matchStringOrChosung(it.eName, qL, qC, false),
-                        LtxUtil.matchStringOrChosung(it.jName, qL, qC, false),
-                        LtxUtil.matchStringOrChosung(it.repName, qL, qC, useCho)
-                    );
-                    if (score > 0) {
-                        scoreMap.set(it.jName, { item: it, score });
-                        if (it.repName?.trim()) matchedReps.add(it.repName.trim());
-                    }
-                }
-                if (matchedReps.size > 0) {
-                    for (const it of all) {
-                        const r = (it.repName || '').trim();
-                        if (r && matchedReps.has(r) && !scoreMap.has(it.jName)) scoreMap.set(it.jName, { item: it, score: 35 });
-                    }
-                }
-                currentMatches = Array.from(scoreMap.values())
-                    .sort((a, b) => b.score - a.score || (b.item.updatedAt || 0) - (a.item.updatedAt || 0))
-                    .slice(0, 60)
-                    .map(s => s.item);
-            }
-
-            if (!currentMatches.length) { resultsEl.innerHTML = `<div class="ltx-modal-empty">일치하는 배우가 없습니다.</div>`; return; }
-            if (selectedIndex >= currentMatches.length) selectedIndex = 0;
-
+        function appendMatchRows(startIdx, endIdx) {
             const frag = document.createDocumentFragment();
-            currentMatches.forEach((item, idx) => {
+            for (let idx = startIdx; idx < endIdx; idx++) {
+                const item = currentMatches[idx];
                 const rep = (item.repName || '').trim();
                 const repBadge = rep ? LtxActor.formatRepBadgeLabel(rep) : '';
                 const cnt = LtxActor.actorCountsMap.get(item.jName) ?? 0;
@@ -1109,9 +1303,66 @@ const LtxModal = (() => {
                 });
                 row.addEventListener('click', () => selectActorAndClose(item));
                 frag.appendChild(row);
-            });
+            }
             resultsEl.appendChild(frag);
         }
+
+        function loadMoreMatches() {
+            if (visibleLimit >= allMatches.length) return false;
+            const prevLimit = visibleLimit;
+            visibleLimit = Math.min(allMatches.length, visibleLimit + KOEN_PAGE_SIZE);
+            currentMatches = allMatches.slice(0, visibleLimit);
+            appendMatchRows(prevLimit, visibleLimit);
+            return true;
+        }
+
+        function renderAutocomplete() {
+            const raw = searchInput.value.trim(), qL = raw.toLowerCase(), qC = qL.replace(/\s+/g, ''), useCho = LtxUtil.isChosungQuery(raw);
+            resultsEl.innerHTML = '';
+            const all = Array.from(LtxActor.actorCache.values());
+            if (!all.length) { resultsEl.innerHTML = `<div class="ltx-modal-empty">저장된 배우 캐시가 없습니다.</div>`; allMatches = []; currentMatches = []; return; }
+
+            if (!raw) {
+                allMatches = all.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+            } else {
+                const scoreMap = new Map(), matchedReps = new Set();
+                for (const it of all) {
+                    const score = Math.max(
+                        LtxUtil.matchStringOrChosung(it.kName, qL, qC, useCho),
+                        LtxUtil.matchStringOrChosung(it.eName, qL, qC, false),
+                        LtxUtil.matchStringOrChosung(it.jName, qL, qC, false),
+                        LtxUtil.matchStringOrChosung(it.repName, qL, qC, useCho)
+                    );
+                    if (score > 0) {
+                        scoreMap.set(it.jName, { item: it, score });
+                        if (it.repName?.trim()) matchedReps.add(it.repName.trim());
+                    }
+                }
+                if (matchedReps.size > 0) {
+                    for (const it of all) {
+                        const r = (it.repName || '').trim();
+                        if (r && matchedReps.has(r) && !scoreMap.has(it.jName)) scoreMap.set(it.jName, { item: it, score: 35 });
+                    }
+                }
+                allMatches = Array.from(scoreMap.values())
+                    .sort((a, b) => b.score - a.score || (b.item.updatedAt || 0) - (a.item.updatedAt || 0))
+                    .map(s => s.item);
+            }
+
+            visibleLimit = KOEN_PAGE_SIZE;
+            currentMatches = allMatches.slice(0, visibleLimit);
+            if (!currentMatches.length) { resultsEl.innerHTML = `<div class="ltx-modal-empty">일치하는 배우가 없습니다.</div>`; return; }
+            if (selectedIndex >= currentMatches.length) selectedIndex = 0;
+
+            appendMatchRows(0, currentMatches.length);
+        }
+
+        resultsEl.addEventListener('scroll', () => {
+            if (visibleLimit >= allMatches.length) return;
+            if (resultsEl.scrollTop + resultsEl.clientHeight >= resultsEl.scrollHeight - 24) {
+                loadMoreMatches();
+            }
+        }, { passive: true });
 
         // ArrowUp/Down navigation should NOT rebuild the whole dropdown; only toggle
         // the .selected class and scroll the current row into view.
@@ -1123,9 +1374,14 @@ const LtxModal = (() => {
             if (sel) sel.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         }
 
-        searchInput.addEventListener('input', () => { selectedIndex = 0; renderAutocomplete(); });
+        searchInput.addEventListener('input', () => { selectedIndex = 0; resultsEl.scrollTop = 0; renderAutocomplete(); });
         searchInput.addEventListener('keydown', (e) => {
-            if (e.key === 'ArrowDown' && currentMatches.length) { e.preventDefault(); selectedIndex = (selectedIndex + 1) % currentMatches.length; refreshSelection(); }
+            if (e.key === 'ArrowDown' && currentMatches.length) {
+                e.preventDefault();
+                if (selectedIndex + 1 >= currentMatches.length) loadMoreMatches();
+                selectedIndex = (selectedIndex + 1) % currentMatches.length;
+                refreshSelection();
+            }
             else if (e.key === 'ArrowUp' && currentMatches.length) { e.preventDefault(); selectedIndex = (selectedIndex - 1 + currentMatches.length) % currentMatches.length; refreshSelection(); }
             else if (e.key === 'Enter' && currentMatches[selectedIndex]) { e.preventDefault(); selectActorAndClose(currentMatches[selectedIndex]); }
         });

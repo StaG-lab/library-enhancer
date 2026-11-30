@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         LTX Library Enhancer For Korean Users
 // @namespace    http://tampermonkey.net/
-// @version      1.1.15
+// @version      1.1.16
 // @description  배우 한글/영문/초성 검색, 다중 명의(대표 이름) 통합 검색, JSON/CSV 내보내기, 외부 검색 사이트(extLink) 기능
-// @author       You
+// @author       StaGV
 // @match        https://ltxlib.dpdns.org/*
 // @connect      www.avdbs.com
 // @connect      raw.githubusercontent.com
@@ -13,11 +13,11 @@
 // @grant        unsafeWindow
 // @updateURL    https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/LTX-Library-Enhancer-For-Korean.user.js
 // @downloadURL  https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/LTX-Library-Enhancer-For-Korean.user.js
-// @resource     LTX_CSS https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/css/ltx-enhancer.css?v=1.1.15
-// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/01-ltx-utils-storage.js?v=1.1.15
-// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/02-ltx-actor-avdbs.js?v=1.1.15
-// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/03-ltx-card-dom.js?v=1.1.15
-// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/04-ltx-modals.js?v=1.1.15
+// @resource     LTX_CSS https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/css/ltx-enhancer.css?v=1.1.16
+// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/01-ltx-utils-storage.js?v=1.1.16
+// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/02-ltx-actor-avdbs.js?v=1.1.16
+// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/03-ltx-card-dom.js?v=1.1.16
+// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/04-ltx-modals.js?v=1.1.16
 // @run-at       document-start
 // ==/UserScript==
 /* global DecompressionStream, LtxUtil, LtxUI, LtxActor, LtxCard, LtxIDB, LtxModal */
@@ -73,6 +73,8 @@
         }
     }
 
+    const IS_BG_SYNC_FRAME = window.self !== window.top && window.name === 'ltx_bg_sync_frame';
+
     const origDecrypt = crypto.subtle.decrypt.bind(crypto.subtle);
     crypto.subtle.decrypt = async function (algorithm, key, data) {
         const decryptedBuffer = await origDecrypt(algorithm, key, data);
@@ -85,17 +87,28 @@
                         const stream = new Blob([plainBuffer]).stream().pipeThrough(new DecompressionStream('gzip'));
                         plainBuffer = await new Response(stream).arrayBuffer();
                     }
-                    mergeResponseData(JSON.parse(decoder.decode(plainBuffer)));
+                    const parsed = JSON.parse(decoder.decode(plainBuffer));
+                    if (IS_BG_SYNC_FRAME) {
+                        window.top.postMessage({
+                            type: 'LTX_API_ITEMS_SYNC',
+                            url: aad[4],
+                            items: Array.isArray(parsed?.items) ? parsed.items : []
+                        }, location.origin);
+                    } else {
+                        mergeResponseData(parsed);
+                    }
                 }
             }
         } catch (e) { }
         return decryptedBuffer;
     };
 
-    LtxIDB.loadAll(() => {
-        updateMainButtonCounter();
-        requestAnimationFrame(() => LtxCard.injectAliasActorCards(LtxModal.openListPickerModal, flashStatus));
-    });
+    if (!IS_BG_SYNC_FRAME) {
+        LtxIDB.loadAll(() => {
+            updateMainButtonCounter();
+            requestAnimationFrame(() => LtxCard.injectAliasActorCards(LtxModal.openListPickerModal, flashStatus));
+        });
+    }
 
     /* ==========================================================================
      * 2. JSON / CSV 내보내기, 파일 병합 및 자동 스크롤
@@ -427,6 +440,7 @@
     }
 
     function init() {
+        if (IS_BG_SYNC_FRAME) return;
         if (typeof GM_getResourceText === 'function' && typeof GM_addStyle === 'function') {
             GM_addStyle(GM_getResourceText('LTX_CSS'));
         }

@@ -4,7 +4,7 @@
 const LtxCard = (() => {
     const EXT_SITES_CACHE_KEY = 'ltx_custom_ext_sites_v1';
     const ALIAS_WANT_EXTRA_KEY = 'ltx_alias_want_extra_v1';
-    const MAX_EXT_SITES = 18;
+    const MAX_EXT_SITES = 20;
     const MAX_EXT_LABEL_LEN = 16;
 
     const DEFAULT_SITES = [
