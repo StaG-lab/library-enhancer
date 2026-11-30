@@ -651,6 +651,43 @@ const LtxModal = (() => {
             return bgSyncWin;
         }
 
+        function extractDomCoverFromSyncWin(win, code) {
+            try {
+                const doc = win?.document;
+                if (!doc) return '';
+                const normTarget = LtxUtil.normalizeCode(code);
+                const cards = doc.querySelectorAll('article.card');
+                for (const card of cards) {
+                    const cardCode = (card.dataset?.code || card.querySelector('.code, button.code')?.textContent || '').trim();
+                    if (cardCode && LtxUtil.normalizeCode(cardCode) === normTarget) {
+                        const img = card.querySelector('div.cover > a > img, div.cover img');
+                        const src = img?.getAttribute('src') || img?.currentSrc || img?.src || '';
+                        if (src && /^https?:\/\//i.test(src)) return src.trim();
+                    }
+                }
+                if (cards.length === 1) {
+                    const img = cards[0].querySelector('div.cover > a > img, div.cover img');
+                    const src = img?.getAttribute('src') || img?.currentSrc || img?.src || '';
+                    if (src && /^https?:\/\//i.test(src)) return src.trim();
+                }
+                const fallbackImg = doc.querySelector('div.cover > a > img');
+                const fallbackSrc = fallbackImg?.getAttribute('src') || fallbackImg?.currentSrc || fallbackImg?.src || '';
+                if (fallbackSrc && /^https?:\/\//i.test(fallbackSrc)) return fallbackSrc.trim();
+            } catch (_) {}
+            return '';
+        }
+
+        async function waitForDomCover(win, code, maxWaitMs = 900) {
+            const deadline = Date.now() + maxWaitMs;
+            while (Date.now() <= deadline) {
+                if (!win || win.closed) return '';
+                const found = extractDomCoverFromSyncWin(win, code);
+                if (found) return found;
+                await new Promise(r => setTimeout(r, 150));
+            }
+            return '';
+        }
+
         function fetchServerItemViaBgWindow(code) {
             return new Promise((resolve) => {
                 const win = bgSyncWin;
@@ -684,18 +721,30 @@ const LtxModal = (() => {
                     resolve(result);
                 };
 
-                const handleSyncPayload = (data) => {
-                    if (!data || data.type !== 'LTX_API_ITEMS_SYNC') return;
+                const handleSyncPayload = async (data) => {
+                    if (settled || !data || data.type !== 'LTX_API_ITEMS_SYNC') return;
                     const reqUrl = String(data.url || '');
                     let qVal = '';
                     try {
                         qVal = new URL(reqUrl, location.origin).searchParams.get('q') || '';
                     } catch (_) {}
                     const list = Array.isArray(data.items) ? data.items : [];
-                    const matched = list.find(it => it?.code && LtxUtil.normalizeCode(it.code) === normTarget) || null;
+                    let matched = list.find(it => it?.code && LtxUtil.normalizeCode(it.code) === normTarget) || null;
                     if (!matched && (!qVal || LtxUtil.normalizeCode(qVal) !== normTarget)) return;
+
                     bgSyncWinLoaded = true;
-                    finish({ ok: true, item: matched });
+                    cleanup();
+
+                    const hasCover = matched && typeof matched.cover === 'string' && matched.cover.trim();
+                    if (!hasCover) {
+                        const domCover = await waitForDomCover(bgSyncWin, code, 900);
+                        if (domCover) {
+                            matched = matched ? { ...matched, cover: domCover } : { code, cover: domCover };
+                        }
+                    }
+
+                    settled = true;
+                    resolve({ ok: true, item: matched });
                 };
 
                 const onWindowMsg = (e) => {
@@ -739,11 +788,11 @@ const LtxModal = (() => {
         }
 
         async function applyServerItemUpdate(code, serverItem) {
-            if (!serverItem || !serverItem.code) return false;
+            if (!serverItem || !serverItem.code) return { updated: false, changedFields: [], nextItem: null };
             const prev = LtxIDB.items.get(code) || {};
             const isUserEdited = Boolean(LtxIDB.getUserEditedMap()[code]);
             const next = { ...prev };
-            let changed = false;
+            const changedFields = [];
 
             for (const [k, v] of Object.entries(serverItem)) {
                 if (v === null || v === undefined) continue;
@@ -758,14 +807,14 @@ const LtxModal = (() => {
 
                 if (prevEmpty) {
                     next[k] = v;
-                    changed = true;
+                    changedFields.push(k);
                 } else if (!isUserEdited && JSON.stringify(prevVal) !== JSON.stringify(v)) {
                     next[k] = v;
-                    changed = true;
+                    changedFields.push(k);
                 }
             }
 
-            if (!changed) return false;
+            if (!changedFields.length) return { updated: false, changedFields: [], nextItem: null };
 
             next.code = code;
             LtxIDB.items.set(code, next);
@@ -779,7 +828,7 @@ const LtxModal = (() => {
                     }
                 }
             }
-            return true;
+            return { updated: true, changedFields, nextItem: next };
         }
 
         function setSyncStatusHtml(html, isError = false) {
@@ -1103,13 +1152,20 @@ const LtxModal = (() => {
                         } else if (!res.item) {
                             setSyncStatusHtml(`<span><strong>${LtxUtil.escapeHtml(item.code)}</strong> 서버에서 일치하는 항목을 찾지 못했습니다.</span>`);
                         } else {
-                            const updated = await applyServerItemUpdate(item.code, res.item);
+                            const { updated, changedFields } = await applyServerItemUpdate(item.code, res.item);
                             if (updated) {
                                 LtxCard.refreshUserPatchedCards?.();
                                 LtxActor.refreshAllTagNames?.();
                                 deps.updateMainBtnFn?.();
-                                setSyncStatusHtml(`<span><strong>${LtxUtil.escapeHtml(item.code)}</strong> 서버 데이터로 로컬 DB 갱신 완료</span>`);
-                                deps.notifyFn?.(`${item.code} 업데이트 완료`);
+                                const fieldsText = changedFields.map(f => `<span class="ltx-audit-sync-field-tag">${LtxUtil.escapeHtml(f)}</span>`).join(' ');
+                                setSyncStatusHtml(`
+                                    <div class="ltx-audit-sync-row">
+                                        <span><strong>${LtxUtil.escapeHtml(item.code)}</strong> 갱신 완료 ${fieldsText}</span>
+                                        <button type="button" class="ltx-mini-btn ltx-sync-close-btn">닫기</button>
+                                    </div>
+                                `);
+                                syncStatusEl.querySelector('.ltx-sync-close-btn')?.addEventListener('click', () => { syncStatusEl.style.display = 'none'; });
+                                deps.notifyFn?.(`${item.code} 업데이트 완료 (${changedFields.join(', ')})`);
                             } else {
                                 setSyncStatusHtml(`<span><strong>${LtxUtil.escapeHtml(item.code)}</strong> 서버에 새로 추가된 데이터가 없습니다.</span>`);
                             }
@@ -1174,8 +1230,10 @@ const LtxModal = (() => {
             renderAudit();
 
             let done = 0, updatedCnt = 0, unchangedCnt = 0, failCnt = 0;
+            const updatedDetails = [];
             try {
-                for (const code of targets) {
+                for (let idx = 0; idx < targets.length; idx++) {
+                    const code = targets[idx];
                     if (batchSyncAborted || !document.body.contains(modal)) break;
                     const pct = Math.round((done / targets.length) * 100);
                     setSyncStatusHtml(`
@@ -1192,12 +1250,35 @@ const LtxModal = (() => {
                     }
                     if (!res.ok) {
                         failCnt++;
-                    } else if (res.item && await applyServerItemUpdate(code, res.item)) {
-                        updatedCnt++;
+                    } else if (res.item) {
+                        const { updated, changedFields, nextItem } = await applyServerItemUpdate(code, res.item);
+                        if (updated) {
+                            updatedCnt++;
+                            updatedDetails.push({
+                                code,
+                                title: nextItem?.title || '',
+                                changedFields
+                            });
+                        } else {
+                            unchangedCnt++;
+                        }
                     } else {
                         unchangedCnt++;
                     }
                     done++;
+
+                    if (idx < targets.length - 1 && !batchSyncAborted && document.body.contains(modal)) {
+                        const delayMs = 1000 + Math.floor(Math.random() * 1001);
+                        const nextPct = Math.round((done / targets.length) * 100);
+                        setSyncStatusHtml(`
+                            <div class="ltx-audit-sync-row">
+                                <span>서버 차단 방지 대기 중 (${(delayMs / 1000).toFixed(1)}초): <strong>${done} / ${targets.length}</strong> (갱신 ${updatedCnt} · 변경없음 ${unchangedCnt}${failCnt ? ` · 실패 ${failCnt}` : ''})</span>
+                                <span>${nextPct}%</span>
+                            </div>
+                            <div class="ltx-audit-sync-bar"><div class="ltx-audit-sync-fill" style="width:${nextPct}%"></div></div>
+                        `);
+                        await new Promise(r => setTimeout(r, delayMs));
+                    }
                 }
             } finally {
                 destroyBgSyncWindow();
@@ -1208,13 +1289,28 @@ const LtxModal = (() => {
                 syncAllBtn.classList.add('primary');
                 if (document.body.contains(modal)) {
                     const statusLabel = batchSyncAborted ? '중지됨' : '완료';
+                    const finalPct = targets.length ? Math.round((done / targets.length) * 100) : 100;
+                    const detailsHtml = updatedDetails.length
+                        ? `<div class="ltx-audit-sync-report">${updatedDetails.map(d => `
+                            <div class="ltx-audit-sync-report-item">
+                                <span class="ltx-audit-sync-report-code">${LtxUtil.escapeHtml(d.code)}</span>
+                                <span class="ltx-audit-sync-report-fields">${d.changedFields.map(f => `<span class="ltx-audit-sync-field-tag">${LtxUtil.escapeHtml(f)}</span>`).join('')}</span>
+                                <span class="ltx-audit-sync-report-title">${LtxUtil.escapeHtml(d.title || '(제목 없음)')}</span>
+                            </div>
+                        `).join('')}</div>`
+                        : `<div class="ltx-audit-sync-report-empty">새로 갱신된 항목이 없습니다.</div>`;
                     setSyncStatusHtml(`
                         <div class="ltx-audit-sync-row">
                             <span>일괄 업데이트 ${statusLabel}: 총 <strong>${done} / ${targets.length}</strong>건 (갱신 <strong>${updatedCnt}</strong> · 변경없음 ${unchangedCnt}${failCnt ? ` · 실패 ${failCnt}` : ''})</span>
-                            <span>${Math.round((done / targets.length) * 100)}%</span>
+                            <div style="display:flex;align-items:center;gap:8px;">
+                                <span>${finalPct}%</span>
+                                <button type="button" class="ltx-mini-btn ltx-sync-close-btn">결과 닫기</button>
+                            </div>
                         </div>
-                        <div class="ltx-audit-sync-bar"><div class="ltx-audit-sync-fill" style="width:${Math.round((done / targets.length) * 100)}%"></div></div>
+                        <div class="ltx-audit-sync-bar"><div class="ltx-audit-sync-fill" style="width:${finalPct}%"></div></div>
+                        ${detailsHtml}
                     `);
+                    syncStatusEl.querySelector('.ltx-sync-close-btn')?.addEventListener('click', () => { syncStatusEl.style.display = 'none'; });
                     if (updatedCnt > 0) {
                         LtxCard.refreshUserPatchedCards?.();
                         LtxActor.refreshAllTagNames?.();

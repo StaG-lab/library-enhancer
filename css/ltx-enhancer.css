@@ -1340,3 +1340,63 @@ dialog.viewer[data-ltx-user-viewer="true"] p b {
     background: linear-gradient(90deg, #38bdf8, #4cd498);
     transition: width 0.2s ease;
 }
+
+.ltx-audit-sync-report {
+    margin-top: 8px;
+    max-height: 170px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding-top: 6px;
+    border-top: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.ltx-audit-sync-report-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.76rem;
+    padding: 3px 6px;
+    border-radius: 5px;
+    background: rgba(255, 255, 255, 0.04);
+}
+
+.ltx-audit-sync-report-code {
+    font-weight: 700;
+    color: #f8fafc;
+    flex: none;
+}
+
+.ltx-audit-sync-report-fields {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex: none;
+}
+
+.ltx-audit-sync-field-tag {
+    display: inline-block;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: rgba(76, 212, 152, 0.16);
+    border: 1px solid rgba(76, 212, 152, 0.4);
+    color: #4cd498;
+    font-size: 0.7rem;
+    font-weight: 600;
+}
+
+.ltx-audit-sync-report-title {
+    color: #94a3b8;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+    flex: 1;
+}
+
+.ltx-audit-sync-report-empty {
+    margin-top: 6px;
+    font-size: 0.75rem;
+    color: #94a3b8;
+}
