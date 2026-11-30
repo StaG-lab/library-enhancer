@@ -626,45 +626,55 @@ const LtxModal = (() => {
         let isBatchSyncing = false;
         let batchSyncAborted = false;
         let syncingSingleCode = null;
-        let bgSyncFrame = null;
+        let bgSyncWin = null;
+        let bgSyncWinLoaded = false;
 
-        function destroyBgSyncFrame() {
-            if (bgSyncFrame) {
-                bgSyncFrame.remove();
-                bgSyncFrame = null;
+        function destroyBgSyncWindow() {
+            if (bgSyncWin && !bgSyncWin.closed) {
+                try { bgSyncWin.close(); } catch (_) {}
             }
+            bgSyncWin = null;
+            bgSyncWinLoaded = false;
         }
 
-        function ensureBgSyncFrame() {
-            if (bgSyncFrame && document.body.contains(bgSyncFrame)) return bgSyncFrame;
-            bgSyncFrame = document.createElement('iframe');
-            bgSyncFrame.name = 'ltx_bg_sync_frame';
-            bgSyncFrame.setAttribute('aria-hidden', 'true');
-            bgSyncFrame.style.cssText = 'position:fixed;width:0;height:0;opacity:0;pointer-events:none;border:0;left:-9999px;top:-9999px;';
-            document.body.appendChild(bgSyncFrame);
-            return bgSyncFrame;
+        function openBgSyncWindow(initialCode) {
+            const targetUrl = `https://ltxlib.dpdns.org/?q=${encodeURIComponent(initialCode)}`;
+            if (bgSyncWin && !bgSyncWin.closed) {
+                return bgSyncWin;
+            }
+            bgSyncWinLoaded = false;
+            bgSyncWin = window.open(
+                targetUrl,
+                'ltx_bg_sync_win',
+                'popup=yes,width=360,height=220,left=9999,top=9999,resizable=yes,scrollbars=yes'
+            );
+            return bgSyncWin;
         }
 
-        function fetchServerItemViaBgFrame(code) {
+        function fetchServerItemViaBgWindow(code) {
             return new Promise((resolve) => {
-                const frame = ensureBgSyncFrame();
+                const win = bgSyncWin;
+                if (!win || win.closed) {
+                    resolve({ ok: false, blocked: true, item: null });
+                    return;
+                }
                 const normTarget = LtxUtil.normalizeCode(code);
                 const targetUrl = `https://ltxlib.dpdns.org/?q=${encodeURIComponent(code)}`;
                 let settled = false;
                 let timerId = null;
+                let closedPollId = null;
 
                 const cleanup = () => {
                     window.removeEventListener('message', onMsg);
                     if (timerId) clearTimeout(timerId);
+                    if (closedPollId) clearInterval(closedPollId);
                 };
 
-                const finish = (items) => {
+                const finish = (result) => {
                     if (settled) return;
                     settled = true;
                     cleanup();
-                    const list = Array.isArray(items) ? items : [];
-                    const matched = list.find(it => it?.code && LtxUtil.normalizeCode(it.code) === normTarget) || null;
-                    resolve({ ok: true, item: matched });
+                    resolve(result);
                 };
 
                 const onMsg = (e) => {
@@ -675,30 +685,35 @@ const LtxModal = (() => {
                         qVal = new URL(reqUrl, location.origin).searchParams.get('q') || '';
                     } catch (_) {}
                     if (qVal && LtxUtil.normalizeCode(qVal) !== normTarget) return;
-                    finish(e.data.items);
+                    bgSyncWinLoaded = true;
+                    const list = Array.isArray(e.data.items) ? e.data.items : [];
+                    const matched = list.find(it => it?.code && LtxUtil.normalizeCode(it.code) === normTarget) || null;
+                    finish({ ok: true, item: matched });
                 };
 
                 window.addEventListener('message', onMsg);
+                closedPollId = setInterval(() => {
+                    if (!bgSyncWin || bgSyncWin.closed) {
+                        finish({ ok: false, closed: true, item: null });
+                    }
+                }, 300);
+
                 timerId = setTimeout(() => {
-                    if (settled) return;
-                    settled = true;
-                    cleanup();
-                    resolve({ ok: false, item: null });
+                    finish({ ok: false, item: null });
                 }, 8000);
 
-                let navigatedBySpa = false;
-                try {
-                    const cw = frame.contentWindow;
-                    if (frame.dataset.loaded === '1' && cw && cw.location && cw.location.origin === location.origin) {
-                        cw.history.pushState(null, '', `/?q=${encodeURIComponent(code)}`);
-                        cw.dispatchEvent(new cw.PopStateEvent('popstate'));
-                        navigatedBySpa = true;
+                if (bgSyncWinLoaded) {
+                    let navigatedBySpa = false;
+                    try {
+                        if (win.location && win.location.origin === location.origin) {
+                            win.history.pushState(null, '', `/?q=${encodeURIComponent(code)}`);
+                            win.dispatchEvent(new win.PopStateEvent('popstate'));
+                            navigatedBySpa = true;
+                        }
+                    } catch (_) {}
+                    if (!navigatedBySpa) {
+                        win.location.href = targetUrl;
                     }
-                } catch (_) {}
-
-                if (!navigatedBySpa) {
-                    frame.dataset.loaded = '1';
-                    frame.src = targetUrl;
                 }
             });
         }
@@ -1053,13 +1068,18 @@ const LtxModal = (() => {
                 row.querySelector('.ltx-row-select-chk').addEventListener('change', (e) => { e.target.checked ? selectedCodes.add(item.code) : selectedCodes.delete(item.code); selCntEl.textContent = String(selectedCodes.size); });
                 row.querySelector('.sync-one').addEventListener('click', async () => {
                     if (isBatchSyncing || syncingSingleCode) return;
+                    const syncWin = openBgSyncWindow(item.code);
+                    if (!syncWin) {
+                        setSyncStatusHtml('<span>팝업이 차단되어 서버 동기화 창을 열 수 없습니다. 브라우저 팝업 차단을 해제해 주세요.</span>', true);
+                        return;
+                    }
                     syncingSingleCode = item.code;
                     renderAudit();
                     setSyncStatusHtml(`<span><strong>${LtxUtil.escapeHtml(item.code)}</strong> 서버 데이터 확인 중…</span>`);
                     try {
-                        const res = await fetchServerItemViaBgFrame(item.code);
+                        const res = await fetchServerItemViaBgWindow(item.code);
                         if (!res.ok) {
-                            setSyncStatusHtml(`<span><strong>${LtxUtil.escapeHtml(item.code)}</strong> 서버 응답 시간 초과 또는 실패</span>`, true);
+                            setSyncStatusHtml(`<span><strong>${LtxUtil.escapeHtml(item.code)}</strong> ${res.closed ? '동기화 창이 닫혀 중단되었습니다.' : '서버 응답 시간 초과 또는 실패'}</span>`, true);
                         } else if (!res.item) {
                             setSyncStatusHtml(`<span><strong>${LtxUtil.escapeHtml(item.code)}</strong> 서버에서 일치하는 항목을 찾지 못했습니다.</span>`);
                         } else {
@@ -1075,7 +1095,7 @@ const LtxModal = (() => {
                             }
                         }
                     } finally {
-                        destroyBgSyncFrame();
+                        destroyBgSyncWindow();
                         syncingSingleCode = null;
                         if (document.body.contains(modal)) renderAudit();
                     }
@@ -1120,6 +1140,12 @@ const LtxModal = (() => {
             const targets = currentFiltered.map(x => x.item.code);
             if (!targets.length) { alert('업데이트할 누락 작품이 없습니다.'); return; }
 
+            const syncWin = openBgSyncWindow(targets[0]);
+            if (!syncWin) {
+                setSyncStatusHtml('<span>팝업이 차단되어 서버 동기화 창을 열 수 없습니다. 브라우저 팝업 차단을 해제해 주세요.</span>', true);
+                return;
+            }
+
             isBatchSyncing = true;
             batchSyncAborted = false;
             syncAllBtn.textContent = '업데이트 중지';
@@ -1139,7 +1165,11 @@ const LtxModal = (() => {
                         </div>
                         <div class="ltx-audit-sync-bar"><div class="ltx-audit-sync-fill" style="width:${pct}%"></div></div>
                     `);
-                    const res = await fetchServerItemViaBgFrame(code);
+                    const res = await fetchServerItemViaBgWindow(code);
+                    if (res.closed) {
+                        batchSyncAborted = true;
+                        break;
+                    }
                     if (!res.ok) {
                         failCnt++;
                     } else if (res.item && await applyServerItemUpdate(code, res.item)) {
@@ -1150,7 +1180,7 @@ const LtxModal = (() => {
                     done++;
                 }
             } finally {
-                destroyBgSyncFrame();
+                destroyBgSyncWindow();
                 isBatchSyncing = false;
                 syncAllBtn.disabled = false;
                 syncAllBtn.textContent = '누락 일괄 업데이트';

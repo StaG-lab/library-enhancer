@@ -201,7 +201,7 @@ article.card:focus-within .ltx-ext-menu-wrap,
     background: rgba(23, 27, 38, 0.96);
 }
 
-/* 2열 9행(최대 18개) 그리드 서브메뉴 - 열 너비 94px */
+/* 2열 10행(최대 20개) 그리드 서브메뉴 - 열 너비 94px */
 .ltx-ext-sub-links {
     position: absolute;
     top: 100%;
@@ -209,7 +209,7 @@ article.card:focus-within .ltx-ext-menu-wrap,
     max-width: 100%;
     padding-top: 3px;
     display: none;
-    grid-template-rows: repeat(9, auto);
+    grid-template-rows: repeat(10, auto);
     grid-auto-flow: column;
     grid-auto-columns: 94px;
     gap: 2px 4px;

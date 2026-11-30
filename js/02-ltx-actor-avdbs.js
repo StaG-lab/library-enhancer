@@ -544,7 +544,7 @@ const LtxActor = (() => {
                 }
                 if (sel.has('nodata')) payload.noDataActors = Array.from(noDataCache);
                 if (sel.has('ignored')) payload.ignoredActors = Array.from(ignoredCache);
-                if (sel.has('extsites')) payload.extSites = extSites.slice(0, 18);
+                if (sel.has('extsites')) payload.extSites = extSites.slice(0, LtxCard.MAX_EXT_SITES);
                 if (sel.has('counts')) payload.actorCounts = Object.fromEntries(actorCountsMap.entries());
                 if (sel.has('want')) payload.wantCodes = Array.from(LtxCard.getMergedWantSet());
                 if (sel.has('items')) payload.items = Array.from(LtxIDB.items.values());
