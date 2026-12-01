@@ -1166,8 +1166,8 @@ article.card:focus-within .ltx-ext-menu-wrap,
 
 .ltx-audit-cover-zoom-popover img {
     display: block;
-    max-width: 360px;
-    max-height: 440px;
+    max-width: min(720px, calc(100vw - 24px));
+    max-height: min(880px, calc(100vh - 24px));
     width: auto;
     height: auto;
     object-fit: contain;

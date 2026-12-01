@@ -644,17 +644,11 @@ const LtxModal = (() => {
             coverZoomTarget = null;
         }
 
-        function showCoverZoom(imgEl) {
-            const src = imgEl?.getAttribute('src') || imgEl?.currentSrc || imgEl?.src || '';
-            if (!src || imgEl.style.display === 'none') return;
-            coverZoomTarget = imgEl;
-            coverZoomImg.src = src;
-            coverZoomPopover.style.visibility = 'hidden';
-            coverZoomPopover.style.display = 'block';
-
+        function positionCoverZoom(imgEl) {
+            if (!imgEl || coverZoomPopover.style.display === 'none') return;
             const rect = imgEl.getBoundingClientRect();
-            const popW = coverZoomPopover.offsetWidth || 320;
-            const popH = coverZoomPopover.offsetHeight || 240;
+            const popW = coverZoomPopover.offsetWidth || 640;
+            const popH = coverZoomPopover.offsetHeight || 480;
             let left = rect.right + 10;
             if (left + popW > window.innerWidth - 12) {
                 left = Math.max(12, rect.left - popW - 10);
@@ -663,6 +657,19 @@ const LtxModal = (() => {
             top = Math.max(12, Math.min(top, window.innerHeight - popH - 12));
             coverZoomPopover.style.left = `${left}px`;
             coverZoomPopover.style.top = `${top}px`;
+        }
+
+        function showCoverZoom(imgEl) {
+            const src = imgEl?.getAttribute('src') || imgEl?.currentSrc || imgEl?.src || '';
+            if (!src || imgEl.style.display === 'none') return;
+            coverZoomTarget = imgEl;
+            coverZoomImg.onload = () => {
+                if (coverZoomTarget === imgEl) positionCoverZoom(imgEl);
+            };
+            coverZoomImg.src = src;
+            coverZoomPopover.style.visibility = 'hidden';
+            coverZoomPopover.style.display = 'block';
+            positionCoverZoom(imgEl);
             coverZoomPopover.style.visibility = 'visible';
         }
 
@@ -707,28 +714,20 @@ const LtxModal = (() => {
                 const doc = win?.document;
                 if (!doc) return '';
                 const normTarget = LtxUtil.normalizeCode(code);
-                const cards = doc.querySelectorAll('article.card');
-                for (const card of cards) {
-                    const cardCode = (card.dataset?.code || card.querySelector('.code, button.code')?.textContent || '').trim();
-                    if (cardCode && LtxUtil.normalizeCode(cardCode) === normTarget) {
-                        const img = card.querySelector('div.cover > a > img, div.cover img');
+                const articles = doc.querySelectorAll('article[data-code]');
+                for (const article of articles) {
+                    const attrCode = (article.getAttribute('data-code') || '').trim();
+                    if (attrCode && LtxUtil.normalizeCode(attrCode) === normTarget) {
+                        const img = article.querySelector('div.cover > a > img');
                         const src = img?.getAttribute('src') || img?.currentSrc || img?.src || '';
                         if (src && /^https?:\/\//i.test(src)) return src.trim();
                     }
                 }
-                if (cards.length === 1) {
-                    const img = cards[0].querySelector('div.cover > a > img, div.cover img');
-                    const src = img?.getAttribute('src') || img?.currentSrc || img?.src || '';
-                    if (src && /^https?:\/\//i.test(src)) return src.trim();
-                }
-                const fallbackImg = doc.querySelector('div.cover > a > img');
-                const fallbackSrc = fallbackImg?.getAttribute('src') || fallbackImg?.currentSrc || fallbackImg?.src || '';
-                if (fallbackSrc && /^https?:\/\//i.test(fallbackSrc)) return fallbackSrc.trim();
             } catch (_) {}
             return '';
         }
 
-        async function waitForDomCover(win, code, maxWaitMs = 900) {
+        async function waitForDomCover(win, code, maxWaitMs = 1500) {
             const deadline = Date.now() + maxWaitMs;
             while (Date.now() <= deadline) {
                 if (!win || win.closed) return '';
@@ -788,7 +787,7 @@ const LtxModal = (() => {
 
                     const hasCover = matched && typeof matched.cover === 'string' && matched.cover.trim();
                     if (!hasCover) {
-                        const domCover = await waitForDomCover(bgSyncWin, code, 900);
+                        const domCover = await waitForDomCover(bgSyncWin, code, 1500);
                         if (domCover) {
                             matched = matched ? { ...matched, cover: domCover } : { code, cover: domCover };
                         }
