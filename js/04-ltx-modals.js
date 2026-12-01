@@ -514,7 +514,6 @@ const LtxModal = (() => {
 
     // 2. 외부 검색 사이트(extLink) 관리 모달
     function openExtSitesManagerModal() {
-        let editingId = null;
         const { modal } = LtxUI.createModal({
             title: '외부 검색 사이트 관리 (extLink)',
             badgeHtml: `<span class="ltx-ext-limit-badge">(${LtxCard.getExtSites().length}/${LtxCard.MAX_EXT_SITES})</span>`,
@@ -524,7 +523,6 @@ const LtxModal = (() => {
                         <input type="text" class="ltx-ext-name-input" placeholder="사이트 이름 (16자 초과 시 ... 표기)" />
                         <input type="text" class="ltx-ext-url-input" placeholder="코드검색주소 (예: https://example.com/search?q={code})" />
                         <button type="button" class="ltx-modal-action-btn primary ltx-ext-submit-btn">추가</button>
-                        <button type="button" class="ltx-modal-action-btn ltx-ext-cancel-btn" style="display:none;">취소</button>
                     </div>
                     <div class="ltx-ext-form-help">※ 최대 <strong>18개</strong>까지 등록 가능. URI에 검색 키워드가 들어갈 곳에 {code} 삽입.</div>
                 </div>
@@ -535,23 +533,16 @@ const LtxModal = (() => {
         const nameInput = modal.querySelector('.ltx-ext-name-input');
         const urlInput = modal.querySelector('.ltx-ext-url-input');
         const submitBtn = modal.querySelector('.ltx-ext-submit-btn');
-        const cancelBtn = modal.querySelector('.ltx-ext-cancel-btn');
         const bodyEl = modal.querySelector('.ltx-modal-body');
 
-        const resetForm = () => { editingId = null; nameInput.value = ''; urlInput.value = ''; submitBtn.textContent = '추가'; cancelBtn.style.display = 'none'; };
-        cancelBtn.addEventListener('click', resetForm);
+        function resetForm() { nameInput.value = ''; urlInput.value = ''; submitBtn.textContent = '추가'; }
 
         submitBtn.addEventListener('click', () => {
             const name = nameInput.value.trim(), urlTemplate = urlInput.value.trim();
             if (!name || !/^https?:\/\//i.test(urlTemplate)) { alert('사이트 이름과 올바른 URL을 입력해 주세요.'); return; }
             const sites = LtxCard.getExtSites();
-            if (editingId) {
-                const idx = sites.findIndex(s => s.id === editingId);
-                if (idx !== -1) sites[idx] = { ...sites[idx], name, urlTemplate };
-            } else {
-                if (sites.length >= LtxCard.MAX_EXT_SITES) { alert(`최대 ${LtxCard.MAX_EXT_SITES}개까지만 등록할 수 있습니다.`); return; }
-                sites.push({ id: `ext_${Date.now()}`, name, urlTemplate });
-            }
+            if (sites.length >= LtxCard.MAX_EXT_SITES) { alert(`최대 ${LtxCard.MAX_EXT_SITES}개까지만 등록할 수 있습니다.`); return; }
+            sites.push({ id: `ext_${Date.now()}`, name, urlTemplate });
             LtxCard.setExtSites(sites);
             resetForm();
             renderSites();
@@ -575,16 +566,188 @@ const LtxModal = (() => {
                 `;
                 row.querySelector('.up').addEventListener('click', () => { [sites[idx - 1], sites[idx]] = [sites[idx], sites[idx - 1]]; LtxCard.setExtSites(sites); renderSites(); });
                 row.querySelector('.down').addEventListener('click', () => { [sites[idx + 1], sites[idx]] = [sites[idx], sites[idx + 1]]; LtxCard.setExtSites(sites); renderSites(); });
-                row.querySelector('.edit').addEventListener('click', () => { editingId = site.id; nameInput.value = site.name; urlInput.value = site.urlTemplate; submitBtn.textContent = '수정 저장'; cancelBtn.style.display = 'inline-flex'; });
-                row.querySelector('.danger').addEventListener('click', () => { LtxCard.setExtSites(sites.filter(s => s.id !== site.id)); if (editingId === site.id) resetForm(); renderSites(); });
+                row.querySelector('.edit').addEventListener('click', () => openExtSiteEditModal(site, () => openExtSitesManagerModal()));
+                row.querySelector('.danger').addEventListener('click', () => { LtxCard.setExtSites(sites.filter(s => s.id !== site.id)); renderSites(); });
                 bodyEl.appendChild(row);
             });
         }
         renderSites();
     }
 
+    // 외부 사이트 수정 모달 (selector 설정 포함)
+    function openExtSiteEditModal(site, onClose) {
+        const selectorFields = ['code','title','actors','maker','date','director','genres','cover','shot'];
+        const { modal } = LtxUI.createModal({
+            title: `외부 사이트 수정: ${LtxUtil.escapeHtml(site.name)}`,
+            narrow: true,
+            innerHtml: `
+                <div class="ltx-ext-form">
+                    <div class="ltx-ext-form-row">
+                        <input type="text" class="ltx-ext-name-input" placeholder="사이트 이름" value="${LtxUtil.escapeHtml(site.name)}" />
+                    </div>
+                    <div class="ltx-ext-form-row">
+                        <input type="text" class="ltx-ext-url-input" placeholder="코드검색주소 (예: https://example.com/search?q={code})" value="${LtxUtil.escapeHtml(site.urlTemplate)}" />
+                    </div>
+                    <div class="ltx-ext-form-help">※ 선택자(CSS)는 비워두면 해당 필드 스크랩을 하지 않습니다.</div>
+                    <div class="ltx-ext-selectors">
+                        ${selectorFields.map(f => `
+                            <div class="ltx-ext-selector-row">
+                                <label class="ltx-ext-selector-label">${f}</label>
+                                <input type="text" class="ltx-ext-selector-input" data-field="${f}" placeholder="CSS selector" value="${LtxUtil.escapeHtml((site.selectors && site.selectors[f]) || '')}" />
+                            </div>
+                        `).join('')}
+                    </div>
+                    <div class="ltx-ext-form-actions">
+                        <button type="button" class="ltx-modal-action-btn primary ltx-ext-save-btn">저장</button>
+                        <button type="button" class="ltx-modal-action-btn ltx-ext-cancel-btn">취소</button>
+                    </div>
+                </div>
+            `
+        });
+
+        const nameInput = modal.querySelector('.ltx-ext-name-input');
+        const urlInput = modal.querySelector('.ltx-ext-url-input');
+        const saveBtn = modal.querySelector('.ltx-ext-save-btn');
+        const cancelBtn = modal.querySelector('.ltx-ext-cancel-btn');
+
+        cancelBtn.addEventListener('click', () => { LtxUI.closeActiveModal(); if (onClose) onClose(); });
+        saveBtn.addEventListener('click', () => {
+            const name = nameInput.value.trim(), urlTemplate = urlInput.value.trim();
+            if (!name || !/^https?:\/\//i.test(urlTemplate)) { alert('사이트 이름과 올바른 URL을 입력해 주세요.'); return; }
+            const selectors = {};
+            modal.querySelectorAll('.ltx-ext-selector-input').forEach(inp => {
+                const val = inp.value.trim();
+                if (val) selectors[inp.dataset.field] = val;
+            });
+            const sites = LtxCard.getExtSites();
+            const idx = sites.findIndex(s => s.id === site.id);
+            if (idx !== -1) {
+                sites[idx] = { ...sites[idx], name, urlTemplate, selectors };
+                LtxCard.setExtSites(sites);
+            }
+            LtxUI.closeActiveModal();
+            if (onClose) onClose();
+        });
+    }
+
     function openAuditSearchPopup(url, e) {
         openSinglePopup('ltx_audit_lookup_popup', url, 1040, 780, e);
+    }
+
+    // GM_xmlhttpRequest로 HTML 가져오기
+    function gmFetchHtml(url) {
+        return new Promise((resolve, reject) => {
+            if (typeof GM_xmlhttpRequest === 'function') {
+                GM_xmlhttpRequest({
+                    method: 'GET',
+                    url,
+                    responseType: 'text',
+                    timeout: 15000,
+                    onload: r => resolve(r.responseText),
+                    onerror: reject,
+                    ontimeout: () => reject(new Error('timeout'))
+                });
+            } else {
+                // Tampermonkey 환경이 아닌 경우 fetch 폴백 (CORS 제한 있음)
+                fetch(url).then(r => r.text()).then(resolve).catch(reject);
+            }
+        });
+    }
+
+    // selector로 데이터 추출
+    function extractBySelectors(doc, selectors) {
+        const result = {};
+        const textFields = ['code','title','maker','date','director'];
+        const arrayFields = ['actors','genres'];
+        const imgFields = ['cover','shot'];
+        for (const [field, selector] of Object.entries(selectors)) {
+            if (!selector) continue;
+            try {
+                const els = doc.querySelectorAll(selector);
+                if (!els.length) continue;
+                if (textFields.includes(field)) {
+                    result[field] = els[0].textContent.trim();
+                } else if (arrayFields.includes(field)) {
+                    const vals = [];
+                    els.forEach(el => {
+                        const txt = el.textContent.trim();
+                        if (txt) vals.push(...txt.split(/[,、・\|\n]/).map(s => s.trim()).filter(Boolean));
+                    });
+                    if (vals.length) result[field] = [...new Set(vals)];
+                } else if (imgFields.includes(field)) {
+                    const el = els[0];
+                    let url = '';
+                    if (el.tagName === 'IMG') {
+                        url = el.getAttribute('src') || el.getAttribute('data-src') || el.getAttribute('data-original') || el.getAttribute('data-lazy-src') || el.currentSrc || '';
+                    } else if (el.tagName === 'A') {
+                        url = el.getAttribute('href') || '';
+                    } else {
+                        url = el.textContent.trim();
+                    }
+                    if (url && /^https?:\/\//i.test(url)) result[field] = url;
+                }
+            } catch (_) {}
+        }
+        return result;
+    }
+
+    // 장르 이름 → 서버 코드 매핑 (baseMetadata.genres 등에서 로드됨)
+    function mapGenresToServerCodes(genreNames) {
+        const serverGenres = LtxUtil.getServerGenres?.();
+        if (!serverGenres) return genreNames;
+        // serverGenres 형태 가정: 배열 [{code,name}] 또는 객체 {code:name}
+        const map = {};
+        if (Array.isArray(serverGenres)) {
+            serverGenres.forEach(g => { if (g && g.code && g.name) map[g.name] = g.code; });
+        } else if (typeof serverGenres === 'object') {
+            Object.entries(serverGenres).forEach(([k,v]) => { map[v] = k; });
+        }
+        return genreNames.map(n => map[n] || n);
+    }
+
+    // 스크랩 후 패널 자동 입력
+    async function scrapeAndFill(site, searchTerm, panel) {
+        if (!site.selectors || !Object.keys(site.selectors).length) return;
+        const targetUrl = LtxCard.buildSearchUrl(site.urlTemplate, searchTerm);
+        try {
+            const html = await gmFetchHtml(targetUrl);
+            const doc = new DOMParser().parseFromString(html, 'text/html');
+            const extracted = extractBySelectors(doc, site.selectors);
+            // 장르 코드 매핑
+            if (extracted.genres && Array.isArray(extracted.genres)) {
+                extracted.genres = mapGenresToServerCodes(extracted.genres);
+            }
+            // 패널 입력 채우기 (빈 필드만)
+            const fill = (sel, val) => {
+                const inp = panel.querySelector(sel);
+                if (inp && !inp.value.trim() && val != null) {
+                    if (Array.isArray(val)) inp.value = val.join(', ');
+                    else inp.value = String(val);
+                    inp.dispatchEvent(new Event('input', { bubbles: true }));
+                }
+            };
+            fill('.edit-title', extracted.title);
+            fill('.edit-link', extracted.link);
+            fill('.edit-actors', extracted.actors);
+            fill('.edit-cover', extracted.cover);
+            fill('.edit-maker', extracted.maker);
+            fill('.edit-date', extracted.date);
+            fill('.edit-director', extracted.director);
+            fill('.edit-genres', extracted.genres);
+            fill('.edit-shot', extracted.shot);
+            // 표지 미리보기 갱신
+            const coverInput = panel.querySelector('.edit-cover');
+            const coverPreview = panel.querySelector('.ltx-audit-cover-preview');
+            if (coverInput && coverPreview) {
+                const url = coverInput.value.trim();
+                if (url && /^https?:\/\//i.test(url)) {
+                    coverPreview.src = url;
+                    coverPreview.style.display = 'block';
+                }
+            }
+        } catch (err) {
+            console.warn('[LTX] 외부 사이트 스크랩 실패:', err);
+        }
     }
 
     // 3.누락 데이터 점검 및 정리 모달
@@ -889,7 +1052,13 @@ const LtxModal = (() => {
 
         function buildEditPanel(item, ml, ma, mc) {
             const mt = !item.title || !String(item.title).trim();
+            const mm = !item.maker || !String(item.maker).trim();
+            const md = !item.date || !String(item.date).trim();
+            const mdir = !item.director || !String(item.director).trim();
+            const mgen = !Array.isArray(item.genres) || item.genres.length === 0;
+            const mshot = !item.shot || !String(item.shot).trim();
             const actorsStr = Array.isArray(item.actors) ? item.actors.join(', ') : '';
+            const genresStr = Array.isArray(item.genres) ? item.genres.join(', ') : '';
             const panel = document.createElement('div');
             panel.className = 'ltx-audit-edit-panel';
 
@@ -904,6 +1073,7 @@ const LtxModal = (() => {
             panel.innerHTML = `
                 <div class="ltx-audit-popup-bar">
                     <span class="ltx-audit-popup-label">외부 검색 (팝업):</span>
+                    <input type="text" class="ltx-audit-search-override" placeholder="검색어 재정의 (비우면 품번 사용)" style="margin-left:8px;padding:2px 6px;border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:4px;font-size:0.75rem;max-width:220px;" />
                     <div class="ltx-audit-popup-btns">${popupBtnsHtml}</div>
                 </div>
                 <div class="ltx-audit-edit-grid">
@@ -929,6 +1099,22 @@ const LtxModal = (() => {
                             <div class="ltx-audit-actor-ac-list" style="display:none;"></div>
                         </div>
                     </div>
+                    <label class="ltx-audit-field">
+                        <span class="ltx-audit-field-head">제작사 (maker) <em class="ltx-audit-state ${mm ? 'missing' : 'filled'}">${mm ? '누락' : '자동완성'}</em></span>
+                        <input type="text" class="ltx-actor-input edit-maker" value="${LtxUtil.escapeHtml(item.maker || '')}" placeholder="제작사 입력…" />
+                    </label>
+                    <label class="ltx-audit-field">
+                        <span class="ltx-audit-field-head">발매일 (date) <em class="ltx-audit-state ${md ? 'missing' : 'filled'}">${md ? '누락' : '자동완성'}</em></span>
+                        <input type="text" class="ltx-actor-input edit-date" value="${LtxUtil.escapeHtml(item.date || '')}" placeholder="예: 2023-01-01" />
+                    </label>
+                    <label class="ltx-audit-field">
+                        <span class="ltx-audit-field-head">감독 (director) <em class="ltx-audit-state ${mdir ? 'missing' : 'filled'}">${mdir ? '누락' : '자동완성'}</em></span>
+                        <input type="text" class="ltx-actor-input edit-director" value="${LtxUtil.escapeHtml(item.director || '')}" placeholder="감독 이름 입력…" />
+                    </label>
+                    <label class="ltx-audit-field">
+                        <span class="ltx-audit-field-head">장르 (genres, 쉼표 구분) <em class="ltx-audit-state ${mgen ? 'missing' : 'filled'}">${mgen ? '누락' : '자동완성'}</em></span>
+                        <input type="text" class="ltx-actor-input edit-genres" value="${LtxUtil.escapeHtml(genresStr)}" placeholder="예: ドラマ, 単体作品" />
+                    </label>
                     <div class="ltx-audit-field">
                         <span class="ltx-audit-field-head">표지 (cover) <em class="ltx-audit-state ${mc ? 'missing' : 'filled'}">${mc ? '누락' : '자동완성'}</em></span>
                         <div class="ltx-audit-cover-row">
@@ -936,6 +1122,10 @@ const LtxModal = (() => {
                             <img class="ltx-audit-cover-preview" referrerpolicy="no-referrer" alt="" style="display:none;" />
                         </div>
                     </div>
+                    <label class="ltx-audit-field">
+                        <span class="ltx-audit-field-head">스크린샷 (shot) <em class="ltx-audit-state ${mshot ? 'missing' : 'filled'}">${mshot ? '누락' : '자동완성'}</em></span>
+                        <input type="text" class="ltx-actor-input edit-shot" value="${LtxUtil.escapeHtml(item.shot || '')}" placeholder="스크린샷 이미지 URL 입력…" />
+                    </label>
                 </div>
                 <div class="ltx-audit-edit-actions">
                     <button type="button" class="ltx-modal-action-btn primary ltx-audit-save-btn">저장</button>
@@ -943,20 +1133,29 @@ const LtxModal = (() => {
                 </div>
             `;
 
-            // 외부 사이트 팝업 버튼 바인딩
+            // 외부 사이트 팝업 버튼 바인딩 + 스크랩 자동입력
             panel.querySelectorAll('.ltx-audit-site-btn').forEach(btn => {
                 const site = extSites[Number(btn.dataset.siteIdx)];
                 if (!site) return;
-                const targetUrl = LtxCard.buildSearchUrl(site.urlTemplate, item.code);
                 btn.addEventListener('click', (e) => {
                     e.preventDefault();
                     e.stopPropagation();
+                    const overrideInput = panel.querySelector('.ltx-audit-search-override');
+                    const searchTerm = overrideInput?.value?.trim() || item.code;
+                    const targetUrl = LtxCard.buildSearchUrl(site.urlTemplate, searchTerm);
                     openAuditSearchPopup(targetUrl, e);
+                    // selector가 있으면 백그라운드로 스크랩 후 자동 입력
+                    if (site.selectors && Object.keys(site.selectors).length) {
+                        scrapeAndFill(site, searchTerm, panel);
+                    }
                 });
                 btn.addEventListener('mousedown', (e) => {
                     if (e.button === 1) {
                         e.preventDefault();
                         e.stopPropagation();
+                        const overrideInput = panel.querySelector('.ltx-audit-search-override');
+                        const searchTerm = overrideInput?.value?.trim() || item.code;
+                        const targetUrl = LtxCard.buildSearchUrl(site.urlTemplate, searchTerm);
                         window.open(targetUrl, '_blank', 'noopener,noreferrer');
                     }
                 });
@@ -1044,17 +1243,34 @@ const LtxModal = (() => {
                     actorsInput.value.split(',').map(s => s.trim()).filter(Boolean)
                 ));
                 const nextCover = coverInput.value.trim();
+                const nextMaker = panel.querySelector('.edit-maker').value.trim();
+                const nextDate = panel.querySelector('.edit-date').value.trim();
+                const nextDirector = panel.querySelector('.edit-director').value.trim();
+                const nextGenres = Array.from(new Set(
+                    panel.querySelector('.edit-genres').value.split(',').map(s => s.trim()).filter(Boolean)
+                ));
+                const nextShot = panel.querySelector('.edit-shot').value.trim();
 
                 const prevTitle = String(item.title || '').trim();
                 const prevLink = String(item.link || '').trim();
                 const prevActors = Array.isArray(item.actors) ? item.actors.map(s => String(s || '').trim()).filter(Boolean) : [];
                 const prevCover = String(item.cover || '').trim();
+                const prevMaker = String(item.maker || '').trim();
+                const prevDate = String(item.date || '').trim();
+                const prevDirector = String(item.director || '').trim();
+                const prevGenres = Array.isArray(item.genres) ? item.genres.map(s => String(s || '').trim()).filter(Boolean) : [];
+                const prevShot = String(item.shot || '').trim();
 
                 const editedFields = [];
                 if (nextTitle !== prevTitle) editedFields.push('title');
                 if (nextLink !== prevLink) editedFields.push('link');
                 if (nextActors.join('\0') !== prevActors.join('\0')) editedFields.push('actors');
                 if (nextCover !== prevCover) editedFields.push('cover');
+                if (nextMaker !== prevMaker) editedFields.push('maker');
+                if (nextDate !== prevDate) editedFields.push('date');
+                if (nextDirector !== prevDirector) editedFields.push('director');
+                if (nextGenres.join('\0') !== prevGenres.join('\0')) editedFields.push('genres');
+                if (nextShot !== prevShot) editedFields.push('shot');
 
                 const updatedItem = {
                     ...item,
@@ -1062,7 +1278,12 @@ const LtxModal = (() => {
                     title: nextTitle,
                     link: nextLink,
                     actors: nextActors,
-                    cover: nextCover
+                    cover: nextCover,
+                    maker: nextMaker,
+                    date: nextDate,
+                    director: nextDirector,
+                    genres: nextGenres,
+                    shot: nextShot
                 };
 
                 LtxIDB.items.set(item.code, updatedItem);

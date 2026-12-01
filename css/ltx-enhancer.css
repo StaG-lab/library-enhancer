@@ -931,6 +931,44 @@ article.card:focus-within .ltx-ext-menu-wrap,
     color: #38bdf8;
 }
 
+.ltx-ext-selectors {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 8px;
+}
+
+.ltx-ext-selector-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.ltx-ext-selector-label {
+    width: 80px;
+    flex: none;
+    font-size: 0.75rem;
+    color: #cbd5e1;
+    text-align: right;
+}
+
+.ltx-ext-selector-input {
+    flex: 1;
+    padding: 4px 8px;
+    border: 1px solid var(--line, #2a2c34);
+    background: var(--panel, #17181d);
+    color: var(--text, #e2e8f0);
+    border-radius: 4px;
+    font-size: 0.75rem;
+}
+
+.ltx-ext-form-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 12px;
+    justify-content: flex-end;
+}
+
 .ltx-ext-site-info {
     display: flex;
     flex-direction: column;

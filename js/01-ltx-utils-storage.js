@@ -150,6 +150,15 @@ const LtxUtil = (() => {
         input.click();
     }
 
+    let serverGenres = null;
+    function setServerGenres(raw) {
+        if (!raw) return;
+        serverGenres = raw;
+    }
+    function getServerGenres() {
+        return serverGenres;
+    }
+
     return {
         extractChosung,
         isChosungQuery,
@@ -160,7 +169,9 @@ const LtxUtil = (() => {
         copyText,
         triggerBlobDownload,
         downloadJson,
-        selectLocalFiles
+        selectLocalFiles,
+        setServerGenres,
+        getServerGenres
     };
 })();
 
@@ -303,7 +314,7 @@ const LtxIDB = (() => {
     const DB_VERSION = 1;
     const STORE_NAME = 'items';
     const USER_EDITED_KEY = 'ltx_user_edited_items_v1';
-    const EDITABLE_FIELDS = ['title', 'link', 'actors', 'cover'];
+    const EDITABLE_FIELDS = ['title', 'link', 'actors', 'cover', 'maker', 'date', 'director', 'genres', 'shot'];
 
     const accumulatedItems = new Map();
     const pendingUpserts = new Map();
@@ -424,9 +435,9 @@ const LtxIDB = (() => {
             ? entry.editedFields
             : EDITABLE_FIELDS;
         for (const f of fields) {
-            if (f === 'actors') {
-                if (Array.isArray(entry.actors) && entry.actors.length > 0) {
-                    next.actors = entry.actors.slice();
+            if (f === 'actors' || f === 'genres') {
+                if (Array.isArray(entry[f]) && entry[f].length > 0) {
+                    next[f] = entry[f].slice();
                 }
             } else if (typeof entry[f] === 'string' && entry[f].trim()) {
                 next[f] = entry[f].trim();
@@ -448,14 +459,14 @@ const LtxIDB = (() => {
         const record = {
             code: normCode,
             editedFields: mergedFields.length ? mergedFields : EDITABLE_FIELDS.filter(f => {
-                if (f === 'actors') return Array.isArray(itemObj.actors) && itemObj.actors.length > 0;
+                if (f === 'actors' || f === 'genres') return Array.isArray(itemObj[f]) && itemObj[f].length > 0;
                 return typeof itemObj[f] === 'string' && itemObj[f].trim() !== '';
             }),
             updatedAt: Date.now()
         };
         for (const f of record.editedFields) {
-            if (f === 'actors') {
-                record.actors = Array.isArray(itemObj.actors) ? itemObj.actors.filter(Boolean) : [];
+            if (f === 'actors' || f === 'genres') {
+                record[f] = Array.isArray(itemObj[f]) ? itemObj[f].filter(Boolean) : [];
             } else {
                 record[f] = typeof itemObj[f] === 'string' ? itemObj[f].trim() : '';
             }
@@ -501,7 +512,7 @@ const LtxIDB = (() => {
             const fields = Array.isArray(raw.editedFields) && raw.editedFields.length
                 ? raw.editedFields.filter(f => EDITABLE_FIELDS.includes(f))
                 : EDITABLE_FIELDS.filter(f => {
-                    if (f === 'actors') return Array.isArray(raw.actors) && raw.actors.length > 0;
+                    if (f === 'actors' || f === 'genres') return Array.isArray(raw[f]) && raw[f].length > 0;
                     return typeof raw[f] === 'string' && raw[f].trim() !== '';
                 });
             if (fields.length === 0) continue;
@@ -519,9 +530,9 @@ const LtxIDB = (() => {
                 updatedAt: raw.updatedAt || Date.now()
             };
             for (const f of fields) {
-                if (f === 'actors') {
-                    entry.actors = Array.isArray(raw.actors)
-                        ? raw.actors.map(a => String(a || '').trim()).filter(Boolean)
+                if (f === 'actors' || f === 'genres') {
+                    entry[f] = Array.isArray(raw[f])
+                        ? raw[f].map(a => String(a || '').trim()).filter(Boolean)
                         : [];
                 } else if (typeof raw[f] === 'string') {
                     entry[f] = raw[f].trim();

@@ -37,12 +37,18 @@ const LtxCard = (() => {
     function mergeExtSites(sitesArray) {
         for (const site of sitesArray) {
             if (!site || !site.name || !site.urlTemplate) continue;
-            const exists = extSites.some(s => s.name === site.name && s.urlTemplate === site.urlTemplate);
-            if (!exists && extSites.length < MAX_EXT_SITES) {
+            const existsIdx = extSites.findIndex(s => s.name === site.name && s.urlTemplate === site.urlTemplate);
+            if (existsIdx !== -1) {
+                // 기존 항목에 selectors 병합
+                if (site.selectors && Object.keys(site.selectors).length) {
+                    extSites[existsIdx] = { ...extSites[existsIdx], selectors: site.selectors };
+                }
+            } else if (extSites.length < MAX_EXT_SITES) {
                 extSites.push({
                     id: site.id || `ext_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
                     name: String(site.name).trim(),
-                    urlTemplate: String(site.urlTemplate).trim()
+                    urlTemplate: String(site.urlTemplate).trim(),
+                    selectors: site.selectors && Object.keys(site.selectors).length ? site.selectors : undefined
                 });
             }
         }
