@@ -844,12 +844,12 @@ const LtxModal = (() => {
     async function scrapeAndFill(site, searchTerm, panel) {
         if (!site.selectors || !Object.keys(site.selectors).length) return;
         const targetUrl = LtxCard.buildSearchUrl(site.urlTemplate, searchTerm);
-        const statusEl = panel.querySelector('.ltx-audit-scrape-status');
+        const statusEl = panel.closest('.ltx-modal-box')?.querySelector('.ltx-audit-sync-status');
         const setStatus = (text, isError = false) => {
             if (!statusEl) return;
             statusEl.textContent = text;
             statusEl.classList.toggle('is-error', isError);
-            statusEl.style.display = text ? 'inline-flex' : 'none';
+            statusEl.style.display = 'block';
         };
         setStatus('스크랩 중…');
         try {
@@ -1227,7 +1227,6 @@ const LtxModal = (() => {
                     <span class="ltx-audit-popup-label">외부 검색 (팝업):</span>
                     <input type="text" class="ltx-audit-search-override" placeholder="검색어 재정의 (비우면 품번 사용)" />
                     <div class="ltx-audit-popup-btns">${popupBtnsHtml}</div>
-                    <span class="ltx-audit-scrape-status" style="display:none;"></span>
                 </div>
                 <div class="ltx-audit-edit-grid">
                     <label class="ltx-audit-field">

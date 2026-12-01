@@ -1085,24 +1085,6 @@ article.card:focus-within .ltx-ext-menu-wrap,
     border-color: #38bdf8;
 }
 
-.ltx-audit-scrape-status {
-    display: inline-flex;
-    align-items: center;
-    padding: 2px 8px;
-    border-radius: 999px;
-    font-size: 0.72rem;
-    font-weight: 600;
-    color: #4cd498;
-    background: rgba(76, 212, 152, 0.14);
-    border: 1px solid rgba(76, 212, 152, 0.35);
-}
-
-.ltx-audit-scrape-status.is-error {
-    color: #f87171;
-    background: rgba(248, 113, 113, 0.14);
-    border-color: rgba(248, 113, 113, 0.4);
-}
-
 .ltx-audit-search-override {
     width: 220px;
     max-width: 100%;
