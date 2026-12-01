@@ -629,6 +629,57 @@ const LtxModal = (() => {
         let bgSyncWin = null;
         let bgSyncWinLoaded = false;
 
+        // img.ltx-audit-cover-preview 호버 확대 팝오버 (편집 패널 & 업데이트 결과 공용)
+        const coverZoomPopover = document.createElement('div');
+        coverZoomPopover.className = 'ltx-audit-cover-zoom-popover';
+        coverZoomPopover.style.display = 'none';
+        coverZoomPopover.innerHTML = '<img referrerpolicy="no-referrer" alt="" />';
+        modal.appendChild(coverZoomPopover);
+        const coverZoomImg = coverZoomPopover.querySelector('img');
+        let coverZoomTarget = null;
+
+        function hideCoverZoom() {
+            coverZoomPopover.style.display = 'none';
+            coverZoomImg.removeAttribute('src');
+            coverZoomTarget = null;
+        }
+
+        function showCoverZoom(imgEl) {
+            const src = imgEl?.getAttribute('src') || imgEl?.currentSrc || imgEl?.src || '';
+            if (!src || imgEl.style.display === 'none') return;
+            coverZoomTarget = imgEl;
+            coverZoomImg.src = src;
+            coverZoomPopover.style.visibility = 'hidden';
+            coverZoomPopover.style.display = 'block';
+
+            const rect = imgEl.getBoundingClientRect();
+            const popW = coverZoomPopover.offsetWidth || 320;
+            const popH = coverZoomPopover.offsetHeight || 240;
+            let left = rect.right + 10;
+            if (left + popW > window.innerWidth - 12) {
+                left = Math.max(12, rect.left - popW - 10);
+            }
+            let top = rect.top + (rect.height / 2) - (popH / 2);
+            top = Math.max(12, Math.min(top, window.innerHeight - popH - 12));
+            coverZoomPopover.style.left = `${left}px`;
+            coverZoomPopover.style.top = `${top}px`;
+            coverZoomPopover.style.visibility = 'visible';
+        }
+
+        modal.addEventListener('mouseover', (e) => {
+            const img = e.target.closest('img.ltx-audit-cover-preview');
+            if (img && img !== coverZoomTarget) showCoverZoom(img);
+        });
+        modal.addEventListener('mouseout', (e) => {
+            if (!coverZoomTarget) return;
+            const img = e.target.closest('img.ltx-audit-cover-preview');
+            if (img === coverZoomTarget && !coverZoomTarget.contains(e.relatedTarget)) {
+                hideCoverZoom();
+            }
+        });
+        bodyEl.addEventListener('scroll', hideCoverZoom, { passive: true });
+        syncStatusEl.addEventListener('scroll', hideCoverZoom, { passive: true });
+
         function destroyBgSyncWindow() {
             if (bgSyncWin && !bgSyncWin.closed) {
                 try { bgSyncWin.close(); } catch (_) {}
@@ -1152,19 +1203,26 @@ const LtxModal = (() => {
                         } else if (!res.item) {
                             setSyncStatusHtml(`<span><strong>${LtxUtil.escapeHtml(item.code)}</strong> 서버에서 일치하는 항목을 찾지 못했습니다.</span>`);
                         } else {
-                            const { updated, changedFields } = await applyServerItemUpdate(item.code, res.item);
+                            const { updated, changedFields, nextItem } = await applyServerItemUpdate(item.code, res.item);
                             if (updated) {
                                 LtxCard.refreshUserPatchedCards?.();
                                 LtxActor.refreshAllTagNames?.();
                                 deps.updateMainBtnFn?.();
                                 const fieldsText = changedFields.map(f => `<span class="ltx-audit-sync-field-tag">${LtxUtil.escapeHtml(f)}</span>`).join(' ');
+                                const coverUrl = (nextItem?.cover || '').trim();
+                                const coverHtml = /^https?:\/\//i.test(coverUrl)
+                                    ? `<img class="ltx-audit-cover-preview" src="${LtxUtil.escapeHtml(coverUrl)}" referrerpolicy="no-referrer" alt="" />`
+                                    : '';
                                 setSyncStatusHtml(`
                                     <div class="ltx-audit-sync-row">
-                                        <span><strong>${LtxUtil.escapeHtml(item.code)}</strong> 갱신 완료 ${fieldsText}</span>
+                                        <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+                                            ${coverHtml}
+                                            <span><strong>${LtxUtil.escapeHtml(item.code)}</strong> 갱신 완료 ${fieldsText}</span>
+                                        </div>
                                         <button type="button" class="ltx-mini-btn ltx-sync-close-btn">닫기</button>
                                     </div>
                                 `);
-                                syncStatusEl.querySelector('.ltx-sync-close-btn')?.addEventListener('click', () => { syncStatusEl.style.display = 'none'; });
+                                syncStatusEl.querySelector('.ltx-sync-close-btn')?.addEventListener('click', () => { syncStatusEl.style.display = 'none'; hideCoverZoom(); });
                                 deps.notifyFn?.(`${item.code} 업데이트 완료 (${changedFields.join(', ')})`);
                             } else {
                                 setSyncStatusHtml(`<span><strong>${LtxUtil.escapeHtml(item.code)}</strong> 서버에 새로 추가된 데이터가 없습니다.</span>`);
@@ -1257,6 +1315,7 @@ const LtxModal = (() => {
                             updatedDetails.push({
                                 code,
                                 title: nextItem?.title || '',
+                                cover: nextItem?.cover || '',
                                 changedFields
                             });
                         } else {
@@ -1290,14 +1349,34 @@ const LtxModal = (() => {
                 if (document.body.contains(modal)) {
                     const statusLabel = batchSyncAborted ? '중지됨' : '완료';
                     const finalPct = targets.length ? Math.round((done / targets.length) * 100) : 100;
+                    const reportSelected = new Set();
                     const detailsHtml = updatedDetails.length
-                        ? `<div class="ltx-audit-sync-report">${updatedDetails.map(d => `
+                        ? `
+                        <div class="ltx-audit-sync-report-actions">
+                            <label class="ltx-select-all-wrap">
+                                <input type="checkbox" class="ltx-sync-report-all-chk" />
+                                <span>수정 필요 항목 선택 (<strong class="ltx-sync-report-sel-cnt">0</strong>/${updatedDetails.length})</span>
+                            </label>
+                            <div style="display:flex;align-items:center;gap:6px;">
+                                <button type="button" class="ltx-mini-btn save ltx-sync-send-edit-btn" disabled title="체크한 항목을 '직접 편집' 탭으로 보내 나중에 수정할 수 있게 저장">직접 편집 탭에 담기</button>
+                                <button type="button" class="ltx-mini-btn ltx-sync-go-edit-btn" style="display:none;">직접 편집 탭 열기</button>
+                            </div>
+                        </div>
+                        <div class="ltx-audit-sync-report">${updatedDetails.map(d => {
+                            const coverUrl = (d.cover || '').trim();
+                            const coverHtml = /^https?:\/\//i.test(coverUrl)
+                                ? `<img class="ltx-audit-cover-preview" src="${LtxUtil.escapeHtml(coverUrl)}" referrerpolicy="no-referrer" alt="" />`
+                                : '';
+                            return `
                             <div class="ltx-audit-sync-report-item">
+                                <input type="checkbox" class="ltx-sync-report-chk" data-code="${LtxUtil.escapeHtml(d.code)}" />
+                                ${coverHtml}
                                 <span class="ltx-audit-sync-report-code">${LtxUtil.escapeHtml(d.code)}</span>
                                 <span class="ltx-audit-sync-report-fields">${d.changedFields.map(f => `<span class="ltx-audit-sync-field-tag">${LtxUtil.escapeHtml(f)}</span>`).join('')}</span>
                                 <span class="ltx-audit-sync-report-title">${LtxUtil.escapeHtml(d.title || '(제목 없음)')}</span>
-                            </div>
-                        `).join('')}</div>`
+                                <button type="button" class="ltx-mini-btn ltx-sync-row-edit-btn" data-code="${LtxUtil.escapeHtml(d.code)}">편집</button>
+                            </div>`;
+                        }).join('')}</div>`
                         : `<div class="ltx-audit-sync-report-empty">새로 갱신된 항목이 없습니다.</div>`;
                     setSyncStatusHtml(`
                         <div class="ltx-audit-sync-row">
@@ -1310,7 +1389,67 @@ const LtxModal = (() => {
                         <div class="ltx-audit-sync-bar"><div class="ltx-audit-sync-fill" style="width:${finalPct}%"></div></div>
                         ${detailsHtml}
                     `);
-                    syncStatusEl.querySelector('.ltx-sync-close-btn')?.addEventListener('click', () => { syncStatusEl.style.display = 'none'; });
+                    syncStatusEl.querySelector('.ltx-sync-close-btn')?.addEventListener('click', () => { syncStatusEl.style.display = 'none'; hideCoverZoom(); });
+
+                    const allChk = syncStatusEl.querySelector('.ltx-sync-report-all-chk');
+                    const selCntSpan = syncStatusEl.querySelector('.ltx-sync-report-sel-cnt');
+                    const sendEditBtn = syncStatusEl.querySelector('.ltx-sync-send-edit-btn');
+                    const goEditBtn = syncStatusEl.querySelector('.ltx-sync-go-edit-btn');
+                    const syncReportSelUI = () => {
+                        if (selCntSpan) selCntSpan.textContent = String(reportSelected.size);
+                        if (sendEditBtn) sendEditBtn.disabled = reportSelected.size === 0;
+                        if (allChk) {
+                            allChk.checked = updatedDetails.length > 0 && reportSelected.size === updatedDetails.length;
+                            allChk.indeterminate = reportSelected.size > 0 && reportSelected.size < updatedDetails.length;
+                        }
+                    };
+                    if (allChk) {
+                        allChk.addEventListener('change', () => {
+                            updatedDetails.forEach(d => allChk.checked ? reportSelected.add(d.code) : reportSelected.delete(d.code));
+                            syncStatusEl.querySelectorAll('.ltx-sync-report-chk').forEach(c => { c.checked = reportSelected.has(c.dataset.code); });
+                            syncReportSelUI();
+                        });
+                    }
+                    syncStatusEl.querySelectorAll('.ltx-sync-report-chk').forEach(chk => {
+                        chk.addEventListener('change', () => {
+                            chk.checked ? reportSelected.add(chk.dataset.code) : reportSelected.delete(chk.dataset.code);
+                            syncReportSelUI();
+                        });
+                    });
+                    if (sendEditBtn) {
+                        sendEditBtn.addEventListener('click', () => {
+                            if (!reportSelected.size) return;
+                            let added = 0;
+                            for (const c of reportSelected) {
+                                const it = LtxIDB.items.get(c);
+                                if (it && LtxIDB.saveUserEditedItem(c, it, [])) added++;
+                            }
+                            if (goEditBtn) goEditBtn.style.display = 'inline-flex';
+                            deps.notifyFn?.(`${added}건을 '직접 편집' 탭에 저장했습니다.`);
+                            renderAudit();
+                        });
+                    }
+                    if (goEditBtn) {
+                        goEditBtn.addEventListener('click', () => {
+                            filterType = 'user_edited';
+                            editingCode = null;
+                            modal.querySelectorAll('.ltx-modal-tab').forEach(b => b.classList.toggle('active', b.dataset.filter === 'user_edited'));
+                            renderAudit();
+                        });
+                    }
+                    syncStatusEl.querySelectorAll('.ltx-sync-row-edit-btn').forEach(btn => {
+                        btn.addEventListener('click', () => {
+                            const c = btn.dataset.code;
+                            const it = LtxIDB.items.get(c);
+                            if (!it) return;
+                            if (!LtxIDB.getUserEditedMap()[c]) LtxIDB.saveUserEditedItem(c, it, []);
+                            filterType = 'user_edited';
+                            editingCode = c;
+                            modal.querySelectorAll('.ltx-modal-tab').forEach(b => b.classList.toggle('active', b.dataset.filter === 'user_edited'));
+                            renderAudit();
+                        });
+                    });
+
                     if (updatedCnt > 0) {
                         LtxCard.refreshUserPatchedCards?.();
                         LtxActor.refreshAllTagNames?.();

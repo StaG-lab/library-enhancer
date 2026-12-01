@@ -1150,6 +1150,28 @@ article.card:focus-within .ltx-ext-menu-wrap,
     border: 1px solid var(--line, #2a2c34);
     flex: none;
     background: #0f1014;
+    cursor: zoom-in;
+}
+
+.ltx-audit-cover-zoom-popover {
+    position: fixed;
+    z-index: 100020;
+    pointer-events: none;
+    padding: 5px;
+    border-radius: 10px;
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    background: #0b0f17;
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.78);
+}
+
+.ltx-audit-cover-zoom-popover img {
+    display: block;
+    max-width: 360px;
+    max-height: 440px;
+    width: auto;
+    height: auto;
+    object-fit: contain;
+    border-radius: 6px;
 }
 
 .ltx-audit-edit-actions {
@@ -1399,4 +1421,15 @@ dialog.viewer[data-ltx-user-viewer="true"] p b {
     margin-top: 6px;
     font-size: 0.75rem;
     color: #94a3b8;
+}
+
+.ltx-audit-sync-report-actions {
+    margin-top: 8px;
+    padding-top: 6px;
+    border-top: 1px solid rgba(148, 163, 184, 0.16);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
 }
