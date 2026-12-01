@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LTX Library Enhancer For Korean Users
 // @namespace    http://tampermonkey.net/
-// @version      1.1.24
+// @version      1.1.25
 // @description  배우 한글/영문/초성 검색, 다중 명의(대표 이름) 통합 검색, JSON/CSV 내보내기, 외부 검색 사이트(extLink) 기능
 // @author       StaGV
 // @match        https://ltxlib.dpdns.org/*
@@ -15,11 +15,11 @@
 // @grant        unsafeWindow
 // @updateURL    https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/LTX-Library-Enhancer-For-Korean.user.js
 // @downloadURL  https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/LTX-Library-Enhancer-For-Korean.user.js
-// @resource     LTX_CSS https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/css/ltx-enhancer.css?v=1.1.24
-// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/01-ltx-utils-storage.js?v=1.1.24
-// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/02-ltx-actor-avdbs.js?v=1.1.24
-// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/03-ltx-card-dom.js?v=1.1.24
-// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/04-ltx-modals.js?v=1.1.24
+// @resource     LTX_CSS https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/css/ltx-enhancer.css?v=1.1.25
+// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/01-ltx-utils-storage.js?v=1.1.25
+// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/02-ltx-actor-avdbs.js?v=1.1.25
+// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/03-ltx-card-dom.js?v=1.1.25
+// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/04-ltx-modals.js?v=1.1.25
 // @run-at       document-start
 // ==/UserScript==
 /* global DecompressionStream, LtxUtil, LtxUI, LtxActor, LtxCard, LtxIDB, LtxModal */
@@ -386,8 +386,6 @@
         };
         const addDivider = () => { const d = document.createElement('div'); d.className = 'ltx-dropdown-divider'; menu.appendChild(d); };
 
-        addMenuItem('JSON 다운로드', () => { exportCurrentJson(); flashStatus('JSON 완료', 1200); });
-        addMenuItem('CSV 다운로드', () => { exportCurrentCsv(); flashStatus('CSV 완료', 1200); });
         addMenuItem('자동 스크롤', () => {
             if (isAutoScrolling) { toggleAutoScroll(); return; }
             if (location.hostname === 'ltxlib.dpdns.org' && location.pathname === '/' && !location.search) { toggleAutoScroll(); return; }
@@ -395,16 +393,19 @@
             location.href = 'https://ltxlib.dpdns.org/';
         }, 'ltx-menu-autoscroll-label');
         addDivider();
+        addMenuItem('JSON 다운로드', () => { exportCurrentJson(); flashStatus('JSON 완료', 1200); });
+        addMenuItem('CSV 다운로드', () => { exportCurrentCsv(); flashStatus('CSV 완료', 1200); });
+        addDivider();
         addMenuItem('JSON 파일 병합', handleMergeJsonFiles);
         addMenuItem('CSV 파일 병합', handleMergeCsvFiles);
         addDivider();
         addMenuItem(`외부 사이트 관리 (${LtxCard.getExtSites().length}/${LtxCard.MAX_EXT_SITES})`, LtxModal.openExtSitesManagerModal, 'ltx-ext-sites-count');
         addMenuItem('누락 데이터 정리', LtxModal.openIdbAuditModal);
+        addMenuItem(`배우 이름 정리 (${LtxActor.actorCache.size})`, () => LtxModal.openActorManagerModal('cached'), 'ltx-actor-manage-label');
+        //addMenuItem(`누락된 배우이름 일괄 조회 (누락 ${LtxActor.noDataCache.size}명)`, () => LtxActor.batchLookupUnfetched(flashStatus), 'ltx-actor-batch-label');
         addDivider();
-        addMenuItem(`배우 정보 관리 (${LtxActor.actorCache.size} / ${LtxActor.noDataCache.size})`, () => LtxModal.openActorManagerModal('cached'), 'ltx-actor-manage-label');
-        addMenuItem(`미조회 배우 일괄 조회 (스킵 ${LtxActor.noDataCache.size}명)`, () => LtxActor.batchLookupUnfetched(flashStatus), 'ltx-actor-batch-label');
-        addMenuItem(`캐시·설정 백업 (${LtxActor.actorCache.size}명 / ${LtxCard.getExtSites().length}개)`, () => LtxActor.openSelectiveBackupModal(flashStatus), 'ltx-actor-cache-count');
-        addMenuItem('캐시·설정 복원 (JSON)', () => LtxActor.openSelectiveRestoreModal(flashStatus));
+        addMenuItem('캐시·설정 백업', () => LtxActor.openSelectiveBackupModal(flashStatus), 'ltx-actor-cache-count');
+        addMenuItem('캐시·설정 복원', () => LtxActor.openSelectiveRestoreModal(flashStatus));
         addDivider();
         addMenuItem('로컬저장소 초기화', () => LtxActor.openSelectiveResetModal(flashStatus), '', '#f87171');
 
