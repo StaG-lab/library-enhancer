@@ -634,24 +634,159 @@ const LtxModal = (() => {
         openSinglePopup('ltx_audit_lookup_popup', url, 1040, 780, e);
     }
 
-    // GM_xmlhttpRequest로 HTML 가져오기
-    function gmFetchHtml(url) {
+    // HTML 요청 (Tampermonkey GM API 우선, fetch 폴백)
+    // 반환: { html, finalUrl, redirectTo? }
+    function requestHtml(url) {
         return new Promise((resolve, reject) => {
+            // 1) 최신 Promise 기반 GM.xmlHttpRequest
+            if (typeof GM !== 'undefined' && typeof GM.xmlHttpRequest === 'function') {
+                GM.xmlHttpRequest({
+                    method: 'GET',
+                    url,
+                    headers: buildRequestHeaders(url),
+                    redirect: 'follow',
+                    responseType: 'text',
+                    timeout: 15000
+                }).then(r => {
+                    resolve(inspectResponse(r, url));
+                }).catch(err => {
+                    reject(normalizeRequestError(err, url));
+                });
+                return;
+            }
+            // 2) 구형 콜백 기반 GM_xmlhttpRequest
             if (typeof GM_xmlhttpRequest === 'function') {
                 GM_xmlhttpRequest({
                     method: 'GET',
                     url,
+                    headers: buildRequestHeaders(url),
+                    redirect: 'follow',
                     responseType: 'text',
                     timeout: 15000,
-                    onload: r => resolve(r.responseText),
-                    onerror: reject,
-                    ontimeout: () => reject(new Error('timeout'))
+                    onload: r => resolve(inspectResponse(r, url)),
+                    onerror: err => reject(normalizeRequestError(err, url)),
+                    ontimeout: () => reject(new Error('요청 시간 초과')),
+                    onabort: () => reject(new Error('요청 중단'))
                 });
-            } else {
-                // Tampermonkey 환경이 아닌 경우 fetch 폴백 (CORS 제한 있음)
-                fetch(url).then(r => r.text()).then(resolve).catch(reject);
+                return;
             }
+            // 3) fetch 폴백 (CORS 허용 사이트만 동작)
+            fetch(url, { redirect: 'follow', headers: buildRequestHeaders(url), credentials: 'include' })
+                .then(r => r.text().then(html => resolve({ html, finalUrl: r.url || url })))
+                .catch(err => reject(normalizeRequestError(err, url)));
         });
+    }
+
+    // 요청 헤더 구성 (사이트가 요구하는 경우 많음)
+    function buildRequestHeaders(url) {
+        const headers = {
+            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+            'Accept-Language': 'ja,ko-KR;q=0.9,en-US;q=0.8,en;q=0.7'
+        };
+        try {
+            const u = new URL(url);
+            headers['Referer'] = u.origin + '/';
+        } catch (_) {}
+        return headers;
+    }
+
+    // 응답 검사: 3xx Location 헤더 / 메타·JS 리다이렉트 추출
+    function inspectResponse(r, url) {
+        const html = typeof r?.responseText === 'string' ? r.responseText : '';
+        const finalUrl = r?.finalUrl || url;
+        const status = r?.status || 0;
+
+        // HTTP 3xx + Location 헤더
+        if (status >= 300 && status < 400) {
+            const loc = parseLocationHeader(r?.responseHeaders);
+            if (loc) {
+                try {
+                    const next = new URL(loc, finalUrl).href;
+                    return { html, finalUrl, redirectTo: next };
+                } catch (_) {}
+            }
+        }
+        // HTML 내부 메타/JS 리다이렉트
+        const metaRedirect = extractMetaRedirect(html, finalUrl);
+        if (metaRedirect) return { html, finalUrl, redirectTo: metaRedirect };
+        return { html, finalUrl };
+    }
+
+    function parseLocationHeader(headers) {
+        if (!headers) return '';
+        if (typeof headers.get === 'function') {
+            const v = headers.get('location') || headers.get('Location');
+            if (v) return String(v).trim();
+        }
+        const m = String(headers).match(/location\s*:\s*(.+)/i);
+        return m ? m[1].trim() : '';
+    }
+
+    // 에러 정규화: 권한 차단 여부 판별
+    function normalizeRequestError(err, url) {
+        const raw = String(err?.error || err?.message || err || '');
+        const blocked = /blocked by the user|Refused to connect|not allowed|permission|denied/i.test(raw);
+        let host = '';
+        try { host = new URL(url).hostname; } catch (_) {}
+        const e = new Error(raw || '요청 실패');
+        e.blocked = blocked;
+        e.host = host;
+        e.url = url;
+        e.original = err;
+        return e;
+    }
+
+    // HTML에서 메타 리프레시 / JS location 리다이렉트 추출
+    function extractMetaRedirect(html, baseUrl) {
+        if (!html) return null;
+        // <meta http-equiv="refresh" content="0;url=...">
+        const metaRe = /<meta[^>]+http-equiv\s*=\s*["']?refresh["']?[^>]*content\s*=\s*["']?[^"'>]*?url\s*=\s*([^"'>\s]+)/i;
+        let m = html.match(metaRe);
+        if (m) {
+            try { return new URL(m[1].trim(), baseUrl).href; } catch (_) {}
+        }
+        // location.href = "..." / location.replace("...")
+        const jsRe = /(?:window\.)?location(?:\.href|\.replace)?\s*(?:=|\()\s*["']([^"']+)["']/i;
+        m = html.match(jsRe);
+        if (m) {
+            try { return new URL(m[1].trim(), baseUrl).href; } catch (_) {}
+        }
+        return null;
+    }
+
+    // 리다이렉트 체인 따라가며 최종 HTML 획득
+    async function fetchHtmlFollowingRedirects(url, maxRedirects = 5) {
+        const visited = new Set();
+        let current = url;
+
+        for (let i = 0; i <= maxRedirects; i++) {
+            if (visited.has(current)) throw new Error('리다이렉트 루프 감지');
+            visited.add(current);
+
+            let res;
+            try {
+                res = await requestHtml(current);
+            } catch (err) {
+                // 권한 차단 시 fetch 폴백 시도 (CORS 허용 사이트만)
+                if (err?.blocked && typeof fetch === 'function') {
+                    try {
+                        const r = await fetch(current, { redirect: 'follow', headers: buildRequestHeaders(current), credentials: 'include' });
+                        const html = await r.text();
+                        const meta = extractMetaRedirect(html, r.url || current);
+                        if (meta && !visited.has(meta)) { current = meta; continue; }
+                        return { html, finalUrl: r.url || current };
+                    } catch (_) { /* 원래 에러 유지 */ }
+                }
+                throw err;
+            }
+
+            if (res.redirectTo && !visited.has(res.redirectTo)) {
+                current = res.redirectTo;
+                continue;
+            }
+            return { html: res.html, finalUrl: res.finalUrl || current };
+        }
+        throw new Error(`최대 리다이렉트(${maxRedirects}회) 초과`);
     }
 
     // selector로 데이터 추출
@@ -709,8 +844,16 @@ const LtxModal = (() => {
     async function scrapeAndFill(site, searchTerm, panel) {
         if (!site.selectors || !Object.keys(site.selectors).length) return;
         const targetUrl = LtxCard.buildSearchUrl(site.urlTemplate, searchTerm);
+        const statusEl = panel.querySelector('.ltx-audit-scrape-status');
+        const setStatus = (text, isError = false) => {
+            if (!statusEl) return;
+            statusEl.textContent = text;
+            statusEl.classList.toggle('is-error', isError);
+            statusEl.style.display = text ? 'inline-flex' : 'none';
+        };
+        setStatus('스크랩 중…');
         try {
-            const html = await gmFetchHtml(targetUrl);
+            const { html, finalUrl } = await fetchHtmlFollowingRedirects(targetUrl);
             const doc = new DOMParser().parseFromString(html, 'text/html');
             const extracted = extractBySelectors(doc, site.selectors);
             // 장르 코드 매핑
@@ -745,8 +888,17 @@ const LtxModal = (() => {
                     coverPreview.style.display = 'block';
                 }
             }
+            setStatus('완료 ✓');
         } catch (err) {
-            console.warn('[LTX] 외부 사이트 스크랩 실패:', err);
+            if (err?.blocked) {
+                const host = err.host || '대상 사이트';
+                const msg = `권한 차단: Tampermonkey 설정 → ${host} 접근 허용 필요 (또는 'Always allow all domains' 체크)`;
+                setStatus(msg, true);
+                if (deps.notifyFn) deps.notifyFn(msg);
+            } else {
+                console.warn('[LTX] 외부 사이트 스크랩 실패:', err);
+                setStatus('실패: ' + (err?.message || err), true);
+            }
         }
     }
 
@@ -1073,8 +1225,9 @@ const LtxModal = (() => {
             panel.innerHTML = `
                 <div class="ltx-audit-popup-bar">
                     <span class="ltx-audit-popup-label">외부 검색 (팝업):</span>
-                    <input type="text" class="ltx-audit-search-override" placeholder="검색어 재정의 (비우면 품번 사용)" style="margin-left:8px;padding:2px 6px;border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:4px;font-size:0.75rem;max-width:220px;" />
+                    <input type="text" class="ltx-audit-search-override" placeholder="검색어 재정의 (비우면 품번 사용)" />
                     <div class="ltx-audit-popup-btns">${popupBtnsHtml}</div>
+                    <span class="ltx-audit-scrape-status" style="display:none;"></span>
                 </div>
                 <div class="ltx-audit-edit-grid">
                     <label class="ltx-audit-field">
