@@ -136,6 +136,11 @@
     font-weight: 700;
 }
 
+/* 같은 카드(.who) 내 동일 대표이름 중복 태그 숨김 */
+.ltx-rep-tag-hidden {
+    display: none !important;
+}
+
 /* 검색창(.side .head / .search-wrap input[type="search"]) 내부 "한/EN" 버튼 */
 .ltx-koen-trigger-btn {
     position: absolute;

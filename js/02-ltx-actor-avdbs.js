@@ -310,6 +310,9 @@ const LtxActor = (() => {
             repGroupMap.get(rep).push(item);
         }
 
+        const seenWhoRepMap = new WeakMap();
+        const tagRecords = [];
+
         tagEls.forEach(el => {
             if (!el.dataset.ltxJname) {
                 const init = (el.textContent || '').trim();
@@ -319,16 +322,53 @@ const LtxActor = (() => {
             const origJName = el.dataset.ltxJname.trim();
             if (!origJName) return;
 
+            const tagSpan = el.closest('article.card > div.body > div.who > div > span');
+            if (tagSpan) tagSpan.classList.remove('ltx-rep-tag-hidden');
+
             let matched = actorCache.get(origJName) || null;
             if (!matched && repGroupMap.has(origJName)) {
                 const members = repGroupMap.get(origJName);
                 matched = members.find(m => m.jName === origJName) || members[0] || null;
             }
 
+            const rep = matched ? (matched.repName || '').trim() : '';
+            const whoEl = tagSpan ? el.closest('article.card > div.body > div.who') : null;
+            if (whoEl && rep) {
+                let repCounts = seenWhoRepMap.get(whoEl);
+                if (!repCounts) {
+                    repCounts = new Map();
+                    seenWhoRepMap.set(whoEl, repCounts);
+                }
+                repCounts.set(rep, (repCounts.get(rep) || 0) + 1);
+            }
+
+            tagRecords.push({ el, origJName, matched, rep, tagSpan, whoEl });
+        });
+
+        const renderedWhoReps = new WeakMap();
+
+        for (const { el, origJName, matched, rep, tagSpan, whoEl } of tagRecords) {
             if (matched) {
-                const displayK = (matched.kName || matched.jName).trim();
+                const isSharedRepInWho = Boolean(whoEl && rep && (seenWhoRepMap.get(whoEl)?.get(rep) || 0) > 1);
+                if (isSharedRepInWho) {
+                    let renderedSet = renderedWhoReps.get(whoEl);
+                    if (!renderedSet) {
+                        renderedSet = new Set();
+                        renderedWhoReps.set(whoEl, renderedSet);
+                    }
+                    if (renderedSet.has(rep)) {
+                        if (tagSpan) tagSpan.classList.add('ltx-rep-tag-hidden');
+                        continue;
+                    }
+                    renderedSet.add(rep);
+                }
+
+                const repEntry = isSharedRepInWho ? actorCache.get(rep) : null;
+                const displayK = isSharedRepInWho
+                    ? (repEntry ? (repEntry.kName || repEntry.jName) : rep).trim()
+                    : (matched.kName || matched.jName).trim();
+
                 if (el.textContent !== displayK) el.textContent = displayK;
-                const rep = (matched.repName || '').trim();
                 if (rep && repGroupMap.has(rep)) {
                     el.classList.add('ltx-rep-tag-highlight');
                     el.setAttribute('title', repGroupMap.get(rep).map(m => m.jName.trim()).filter(Boolean).join(' / ') || matched.jName);
@@ -341,7 +381,7 @@ const LtxActor = (() => {
                 el.classList.remove('ltx-rep-tag-highlight');
                 el.setAttribute('title', origJName);
             }
-        });
+        }
     }
 
     function enqueueLookup(jName, forceRefresh = false) {
