@@ -152,11 +152,11 @@ const LtxActor = (() => {
 
     function updateStatsUI() {
         const manageLabel = document.querySelector('.ltx-actor-manage-label');
-        if (manageLabel) manageLabel.textContent = `배우 이름 정리 (${actorCache.size} / ${noDataCache.size})`;
+        if (manageLabel) manageLabel.textContent = `배우 이름 정리 (${noDataCache.size})`;
 
         const cacheCountLabel = document.querySelector('.ltx-actor-cache-count');
         if (cacheCountLabel && typeof LtxCard !== 'undefined') {
-            cacheCountLabel.textContent = `캐시·설정 백업 (${actorCache.size}명 / ${LtxCard.getExtSites().length}개)`;
+            cacheCountLabel.textContent = `캐시·설정 백업`;
         }
 
         const skipCountLabel = document.querySelector('.ltx-actor-batch-label');

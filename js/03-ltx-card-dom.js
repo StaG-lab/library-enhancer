@@ -510,6 +510,7 @@ const LtxCard = (() => {
 
     // Vue의 localStorage['ltx.want'] 덮어쓰기 후킹
     (() => {
+        if (location.hostname !== 'ltxlib.dpdns.org') return;
         const origSetItem = Storage.prototype.setItem;
         Storage.prototype.setItem = function (key, value) {
             origSetItem.apply(this, arguments);
@@ -533,6 +534,7 @@ const LtxCard = (() => {
 
     // main > div.bar > button.tool.save-want 클릭 시 서버로 전송되는 리스트 생성 요청에 통합 찜 목록(getMergedWantSet) 병합
     (() => {
+        if (location.hostname !== 'ltxlib.dpdns.org') return;
         const origFetch = window.fetch;
         window.fetch = async function (resource, init) {
             try {
@@ -575,15 +577,17 @@ const LtxCard = (() => {
         };
     })();
 
-    document.addEventListener('click', (e) => {
-        const saveWantBtn = e.target.closest('main.main div.bar button.tool.save-want');
-        if (!saveWantBtn) return;
+    if (location.hostname === 'ltxlib.dpdns.org') {
+        document.addEventListener('click', (e) => {
+            const saveWantBtn = e.target.closest('main.main div.bar button.tool.save-want');
+            if (!saveWantBtn) return;
 
-        const merged = Array.from(getMergedWantSet());
-        if (merged.length > 0) {
-            LtxUtil.store.set('ltx.want', merged);
-        }
-    }, true);
+            const merged = Array.from(getMergedWantSet());
+            if (merged.length > 0) {
+                LtxUtil.store.set('ltx.want', merged);
+            }
+        }, true);
+    }
 
     function syncHeaderWantCounter() {
         const count = getMergedWantSet().size;

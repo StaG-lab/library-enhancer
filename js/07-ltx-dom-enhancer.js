@@ -59,7 +59,7 @@ function mountHeaderControls() {
     titleEl.className = 'ltx-dropdown-title';
     titleEl.textContent = 'Jasna LTX Library Enhencer';
     menu.appendChild(titleEl);
-
+    addDivider();
     addMenuItem('자동 스크롤', () => {
         if (isAutoScrolling) { toggleAutoScroll(); return; }
         if (location.hostname === 'ltxlib.dpdns.org' && location.pathname === '/' && !location.search) { toggleAutoScroll(); return; }
@@ -74,10 +74,10 @@ function mountHeaderControls() {
     addMenuItem('CSV 파일 병합', handleMergeCsvFiles);
     addDivider();
     addMenuItem(`외부 사이트 관리 (${LtxCard.getExtSites().length}/${LtxCard.MAX_EXT_SITES})`, LtxModal.openExtSitesManagerModal, 'ltx-ext-sites-count');
-    addMenuItem(`누락 데이터 정리 (${LtxIDB.getMissingDataCount()})`, LtxModal.openIdbAuditModal);
+    addMenuItem(`누락 데이터 정리 (${LtxIDB.getMissingDataCount()})`, LtxModal.openIdbAuditModal, 'ltx-idb-missing-count');
     addMenuItem(`배우 이름 정리 (${LtxActor.actorCache.size})`, () => LtxModal.openActorManagerModal('cached'), 'ltx-actor-manage-label');
     addDivider();
-    addMenuItem('캐시·설정 백업', () => LtxActor.openSelectiveBackupModal(flashStatus), 'ltx-actor-cache-count');
+    addMenuItem('캐시·설정 백업', () => LtxActor.openSelectiveBackupModal(flashStatus));
     addMenuItem('캐시·설정 복원', () => LtxActor.openSelectiveRestoreModal(flashStatus));
     addDivider();
     addMenuItem('로컬저장소 초기화', () => LtxActor.openSelectiveResetModal(flashStatus), '', '#f87171');
@@ -86,6 +86,8 @@ function mountHeaderControls() {
         e.stopPropagation();
         LtxActor.updateStatsUI();
         LtxCard.updateExtSitesCountUI();
+        const missingEl = menu.querySelector('.ltx-idb-missing-count');
+        if (missingEl) missingEl.textContent = `누락 데이터 정리 (${LtxIDB.getMissingDataCount()})`;
         menu.classList.toggle('open');
     });
 

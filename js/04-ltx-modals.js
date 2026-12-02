@@ -644,6 +644,7 @@ const LtxModal = (() => {
                     method: 'GET',
                     url,
                     headers: buildRequestHeaders(url),
+                    anonymous: false,
                     redirect: 'follow',
                     responseType: 'text',
                     timeout: 15000
@@ -660,6 +661,7 @@ const LtxModal = (() => {
                     method: 'GET',
                     url,
                     headers: buildRequestHeaders(url),
+                    anonymous: false,
                     redirect: 'follow',
                     responseType: 'text',
                     timeout: 15000,
@@ -690,11 +692,30 @@ const LtxModal = (() => {
         return headers;
     }
 
-    // 응답 검사: 3xx Location 헤더 / 메타·JS 리다이렉트 추출
+    // Cloudflare / 안티봇 챌린지 응답 판별
+    function isChallengeResponse(html, status, responseHeaders) {
+        if (status === 403 || status === 429 || status === 503) return true;
+        if (responseHeaders && /cf-mitigated/i.test(String(responseHeaders))) return true;
+        if (!html) return false;
+        return /<title>\s*Just a moment\.\.\.\s*<\/title>|challenges\.cloudflare\.com|cf-turnstile|_cf_chl_opt|__cf_chl_rt_tk|cf-browser-verification|g-recaptcha|h-captcha|verify you are human/i.test(html);
+    }
+
+    function isChallengeDom(doc) {
+        if (!doc) return false;
+        const title = (doc.title || '').trim();
+        if (/^Just a moment\.\.\.$/i.test(title)) return true;
+        return !!doc.querySelector('iframe[src*="challenges.cloudflare.com"], #challenge-form, .cf-turnstile, #turnstile-wrapper, .g-recaptcha, .h-captcha');
+    }
+
+    // 응답 검사: 챌린지 차단 / 3xx Location 헤더 / 메타·JS 리다이렉트 추출
     function inspectResponse(r, url) {
         const html = typeof r?.responseText === 'string' ? r.responseText : '';
         const finalUrl = r?.finalUrl || url;
         const status = r?.status || 0;
+
+        if (isChallengeResponse(html, status, r?.responseHeaders)) {
+            return { html, finalUrl, status, isChallenge: true };
+        }
 
         // HTTP 3xx + Location 헤더
         if (status >= 300 && status < 400) {
@@ -709,7 +730,7 @@ const LtxModal = (() => {
         // HTML 내부 메타/JS 리다이렉트
         const metaRedirect = extractMetaRedirect(html, finalUrl);
         if (metaRedirect) return { html, finalUrl, redirectTo: metaRedirect };
-        return { html, finalUrl };
+        return { html, finalUrl, isChallenge: false };
     }
 
     function parseLocationHeader(headers) {
@@ -772,25 +793,42 @@ const LtxModal = (() => {
                     try {
                         const r = await fetch(current, { redirect: 'follow', headers: buildRequestHeaders(current), credentials: 'include' });
                         const html = await r.text();
-                        const meta = extractMetaRedirect(html, r.url || current);
+                        const finalUrl = r.url || current;
+                        if (isChallengeResponse(html, r.status, null)) {
+                            return { html, finalUrl, isChallenge: true };
+                        }
+                        const meta = extractMetaRedirect(html, finalUrl);
                         if (meta && !visited.has(meta)) { current = meta; continue; }
-                        return { html, finalUrl: r.url || current };
+                        return { html, finalUrl, isChallenge: false };
                     } catch (_) { /* 원래 에러 유지 */ }
                 }
                 throw err;
             }
 
+            if (res.isChallenge) {
+                return { html: res.html, finalUrl: res.finalUrl || current, isChallenge: true };
+            }
             if (res.redirectTo && !visited.has(res.redirectTo)) {
                 current = res.redirectTo;
                 continue;
             }
-            return { html: res.html, finalUrl: res.finalUrl || current };
+            return { html: res.html, finalUrl: res.finalUrl || current, isChallenge: false };
         }
         throw new Error(`최대 리다이렉트(${maxRedirects}회) 초과`);
     }
 
+    function resolveHttpUrl(rawUrl, baseUrl) {
+        if (!rawUrl) return '';
+        try {
+            const abs = baseUrl ? new URL(rawUrl, baseUrl).href : rawUrl;
+            return /^https?:\/\//i.test(abs) ? abs : '';
+        } catch (_) {
+            return /^https?:\/\//i.test(rawUrl) ? rawUrl : '';
+        }
+    }
+
     // selector로 데이터 추출
-    function extractBySelectors(doc, selectors) {
+    function extractBySelectors(doc, selectors, baseUrl = '') {
         const result = {};
         const textFields = ['code', 'title', 'maker', 'date', 'director'];
         const arrayFields = ['actors', 'genres'];
@@ -801,7 +839,13 @@ const LtxModal = (() => {
                 const els = doc.querySelectorAll(selector);
                 if (!els.length) continue;
                 if (textFields.includes(field)) {
-                    result[field] = els[0].textContent.trim();
+                    const txt = els[0].textContent.trim();
+                    if (txt) result[field] = txt;
+                } else if (field === 'link') {
+                    const el = els[0];
+                    const raw = el.tagName === 'A' ? (el.getAttribute('href') || '') : el.textContent.trim();
+                    const resolved = resolveHttpUrl(raw, baseUrl);
+                    if (resolved) result.link = resolved;
                 } else if (arrayFields.includes(field)) {
                     const vals = [];
                     els.forEach(el => {
@@ -811,15 +855,16 @@ const LtxModal = (() => {
                     if (vals.length) result[field] = [...new Set(vals)];
                 } else if (imgFields.includes(field)) {
                     const el = els[0];
-                    let url = '';
+                    let raw = '';
                     if (el.tagName === 'IMG') {
-                        url = el.getAttribute('src') || el.getAttribute('data-src') || el.getAttribute('data-original') || el.getAttribute('data-lazy-src') || el.currentSrc || '';
+                        raw = el.getAttribute('src') || el.getAttribute('data-src') || el.getAttribute('data-original') || el.getAttribute('data-lazy-src') || el.currentSrc || '';
                     } else if (el.tagName === 'A') {
-                        url = el.getAttribute('href') || '';
+                        raw = el.getAttribute('href') || '';
                     } else {
-                        url = el.textContent.trim();
+                        raw = el.textContent.trim();
                     }
-                    if (url && /^https?:\/\//i.test(url)) result[field] = url;
+                    const resolved = resolveHttpUrl(raw, baseUrl);
+                    if (resolved) result[field] = resolved;
                 }
             } catch (_) { }
         }
@@ -840,7 +885,192 @@ const LtxModal = (() => {
         return genreNames.map(n => map[n] || n);
     }
 
-    // 스크랩 후 패널 자동 입력
+    // --------------------------------------------------------------------------
+    // 팝업 창 DOM 스크랩 브리지 (Cloudflare/안티봇/JS렌더링 차단 우회용)
+    // --------------------------------------------------------------------------
+    const POPUP_SCRAPE_JOB_KEY = 'ltx_pending_popup_scrape_v1';
+    const POPUP_SCRAPE_RES_KEY = 'ltx_popup_scrape_result_v1';
+    const POPUP_SCRAPE_TTL_MS = 180000;
+
+    function gmGetJson(key, fallback = null) {
+        try {
+            if (typeof GM_getValue === 'function') {
+                const raw = GM_getValue(key, null);
+                if (raw == null) return fallback;
+                return typeof raw === 'string' ? JSON.parse(raw) : raw;
+            }
+        } catch (_) { }
+        return fallback;
+    }
+
+    function gmSetJson(key, val) {
+        try {
+            if (typeof GM_setValue === 'function') {
+                GM_setValue(key, JSON.stringify(val));
+            }
+        } catch (_) { }
+    }
+
+    function gmDelKey(key) {
+        try {
+            if (typeof GM_deleteValue === 'function') GM_deleteValue(key);
+        } catch (_) { }
+    }
+
+    // 팝업(외부 사이트) 측 브리지: 페이지 로딩 & 인증 통과 후 live DOM에서 selector 추출
+    function initPopupScrapeBridge() {
+        const job = gmGetJson(POPUP_SCRAPE_JOB_KEY, null);
+        if (!job || !job.jobId || !job.selectors || (Date.now() - (job.createdAt || 0) > POPUP_SCRAPE_TTL_MS)) return;
+
+        let done = false;
+        let obs = null;
+        let pollTimer = null;
+        let settleTimer = null;
+
+        const cleanup = () => {
+            if (obs) { obs.disconnect(); obs = null; }
+            if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+            if (settleTimer) { clearTimeout(settleTimer); settleTimer = null; }
+        };
+
+        const tryExtract = () => {
+            if (done) return;
+            if (document.readyState !== 'complete') return;
+            if (isChallengeDom(document)) return;
+
+            const currentJob = gmGetJson(POPUP_SCRAPE_JOB_KEY, null);
+            if (!currentJob || currentJob.jobId !== job.jobId) {
+                done = true;
+                cleanup();
+                return;
+            }
+
+            const extracted = extractBySelectors(document, currentJob.selectors, location.href);
+            if (Object.keys(extracted).length > 0) {
+                // 동일 렌더링 배치의 다른 selector가 마저 채워지도록 짧게 안정화 대기
+                if (settleTimer) return;
+                settleTimer = setTimeout(() => {
+                    if (done) return;
+                    done = true;
+                    cleanup();
+                    const finalExtracted = extractBySelectors(document, currentJob.selectors, location.href);
+                    gmSetJson(POPUP_SCRAPE_RES_KEY, {
+                        jobId: currentJob.jobId,
+                        finalUrl: location.href,
+                        extracted: finalExtracted,
+                        ts: Date.now()
+                    });
+                    gmDelKey(POPUP_SCRAPE_JOB_KEY);
+                }, 200);
+            }
+        };
+
+        const startWatching = () => {
+            tryExtract();
+            if (done) return;
+            if (document.body) {
+                obs = new MutationObserver(tryExtract);
+                obs.observe(document.body, { childList: true, subtree: true });
+            }
+            pollTimer = setInterval(tryExtract, 300);
+            setTimeout(() => { if (!done) { done = true; cleanup(); } }, POPUP_SCRAPE_TTL_MS);
+        };
+
+        if (document.readyState === 'complete') startWatching();
+        else window.addEventListener('load', startWatching, { once: true });
+    }
+
+    function waitForPopupScrapeResult(jobId, timeoutMs = 120000) {
+        let settled = false;
+        let listenerId = null;
+        let pollTimer = null;
+        let timeoutTimer = null;
+        let resolveFn = null;
+
+        const cleanup = () => {
+            if (listenerId != null && typeof GM_removeValueChangeListener === 'function') {
+                try { GM_removeValueChangeListener(listenerId); } catch (_) { }
+                listenerId = null;
+            }
+            if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+            if (timeoutTimer) { clearTimeout(timeoutTimer); timeoutTimer = null; }
+        };
+
+        const finish = (val) => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            resolveFn(val);
+        };
+
+        const checkVal = (raw) => {
+            if (!raw) return;
+            try {
+                const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+                if (parsed && parsed.jobId === jobId) {
+                    finish(parsed);
+                }
+            } catch (_) { }
+        };
+
+        const promise = new Promise((resolve) => {
+            resolveFn = resolve;
+            if (typeof GM_addValueChangeListener === 'function') {
+                try {
+                    listenerId = GM_addValueChangeListener(POPUP_SCRAPE_RES_KEY, (_name, _oldVal, newVal) => {
+                        checkVal(newVal);
+                    });
+                } catch (_) { }
+            }
+            pollTimer = setInterval(() => {
+                checkVal(gmGetJson(POPUP_SCRAPE_RES_KEY, null));
+            }, 400);
+            timeoutTimer = setTimeout(() => finish(null), timeoutMs);
+        });
+
+        return {
+            promise,
+            cancel: () => finish(null)
+        };
+    }
+
+    function fillExtractedToPanel(extracted, panel) {
+        if (!extracted || !panel) return 0;
+        if (extracted.genres && Array.isArray(extracted.genres)) {
+            extracted.genres = mapGenresToServerCodes(extracted.genres);
+        }
+        let filledCount = 0;
+        const fill = (sel, val) => {
+            const inp = panel.querySelector(sel);
+            if (inp && !inp.value.trim() && val != null && val !== '') {
+                if (Array.isArray(val)) inp.value = val.join(', ');
+                else inp.value = String(val);
+                inp.dispatchEvent(new Event('input', { bubbles: true }));
+                filledCount++;
+            }
+        };
+        fill('.edit-title', extracted.title);
+        fill('.edit-link', extracted.link);
+        fill('.edit-actors', extracted.actors);
+        fill('.edit-cover', extracted.cover);
+        fill('.edit-maker', extracted.maker);
+        fill('.edit-date', extracted.date);
+        fill('.edit-director', extracted.director);
+        fill('.edit-genres', extracted.genres);
+        fill('.edit-shot', extracted.shot);
+        const coverInput = panel.querySelector('.edit-cover');
+        const coverPreview = panel.querySelector('.ltx-audit-cover-preview');
+        if (coverInput && coverPreview) {
+            const url = coverInput.value.trim();
+            if (url && /^https?:\/\//i.test(url)) {
+                coverPreview.src = url;
+                coverPreview.style.display = 'block';
+            }
+        }
+        return filledCount;
+    }
+
+    // 스크랩 후 패널 자동 입력 (1차 백그라운드 요청 -> 차단/빈결과 시 팝업 DOM 브리지 폴백)
     async function scrapeAndFill(site, searchTerm, panel) {
         if (!site.selectors || !Object.keys(site.selectors).length) return;
         const targetUrl = LtxCard.buildSearchUrl(site.urlTemplate, searchTerm);
@@ -851,53 +1081,54 @@ const LtxModal = (() => {
             statusEl.classList.toggle('is-error', isError);
             statusEl.style.display = 'block';
         };
+
+        const jobId = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        gmSetJson(POPUP_SCRAPE_JOB_KEY, {
+            jobId,
+            siteName: site.name,
+            targetUrl,
+            selectors: site.selectors,
+            createdAt: Date.now()
+        });
+        const popupWaiter = waitForPopupScrapeResult(jobId, 120000);
+
         setStatus('스크랩 중…');
+        let bgBlockedOrEmpty = false;
         try {
-            const { html, finalUrl } = await fetchHtmlFollowingRedirects(targetUrl);
-            const doc = new DOMParser().parseFromString(html, 'text/html');
-            const extracted = extractBySelectors(doc, site.selectors);
-            // 장르 코드 매핑
-            if (extracted.genres && Array.isArray(extracted.genres)) {
-                extracted.genres = mapGenresToServerCodes(extracted.genres);
-            }
-            // 패널 입력 채우기 (빈 필드만)
-            const fill = (sel, val) => {
-                const inp = panel.querySelector(sel);
-                if (inp && !inp.value.trim() && val != null) {
-                    if (Array.isArray(val)) inp.value = val.join(', ');
-                    else inp.value = String(val);
-                    inp.dispatchEvent(new Event('input', { bubbles: true }));
+            const { html, finalUrl, isChallenge } = await fetchHtmlFollowingRedirects(targetUrl);
+            if (isChallenge) {
+                bgBlockedOrEmpty = true;
+            } else {
+                const doc = new DOMParser().parseFromString(html, 'text/html');
+                const extracted = extractBySelectors(doc, site.selectors, finalUrl);
+                if (Object.keys(extracted).length > 0) {
+                    popupWaiter.cancel();
+                    gmDelKey(POPUP_SCRAPE_JOB_KEY);
+                    fillExtractedToPanel(extracted, panel);
+                    setStatus('완료 ✓');
+                    return;
                 }
-            };
-            fill('.edit-title', extracted.title);
-            fill('.edit-link', extracted.link);
-            fill('.edit-actors', extracted.actors);
-            fill('.edit-cover', extracted.cover);
-            fill('.edit-maker', extracted.maker);
-            fill('.edit-date', extracted.date);
-            fill('.edit-director', extracted.director);
-            fill('.edit-genres', extracted.genres);
-            fill('.edit-shot', extracted.shot);
-            // 표지 미리보기 갱신
-            const coverInput = panel.querySelector('.edit-cover');
-            const coverPreview = panel.querySelector('.ltx-audit-cover-preview');
-            if (coverInput && coverPreview) {
-                const url = coverInput.value.trim();
-                if (url && /^https?:\/\//i.test(url)) {
-                    coverPreview.src = url;
-                    coverPreview.style.display = 'block';
-                }
+                bgBlockedOrEmpty = true;
             }
-            setStatus('완료 ✓');
         } catch (err) {
+            bgBlockedOrEmpty = true;
             if (err?.blocked) {
                 const host = err.host || '대상 사이트';
-                const msg = `권한 차단: Tampermonkey 설정 → ${host} 접근 허용 필요 (또는 'Always allow all domains' 체크)`;
-                setStatus(msg, true);
-                if (deps.notifyFn) deps.notifyFn(msg);
+                console.warn(`[LTX] GM 요청 권한 차단(${host}), 팝업 브리지 대기 전환`);
             } else {
-                console.warn('[LTX] 외부 사이트 스크랩 실패:', err);
-                setStatus('실패: ' + (err?.message || err), true);
+                console.warn('[LTX] 백그라운드 스크랩 실패, 팝업 브리지 대기 전환:', err);
+            }
+        }
+
+        if (bgBlockedOrEmpty) {
+            setStatus('팝업 창에서 로딩/인증 대기 중…');
+            const popupRes = await popupWaiter.promise;
+            if (popupRes && popupRes.extracted && Object.keys(popupRes.extracted).length > 0) {
+                fillExtractedToPanel(popupRes.extracted, panel);
+                setStatus('완료 ✓ (팝업)');
+            } else {
+                gmDelKey(POPUP_SCRAPE_JOB_KEY);
+                setStatus('팝업 대기 시간 초과 또는 selector 미검출 (직접 입력 필요)', true);
             }
         }
     }
@@ -1295,11 +1526,11 @@ const LtxModal = (() => {
                     const overrideInput = panel.querySelector('.ltx-audit-search-override');
                     const searchTerm = overrideInput?.value?.trim() || item.code;
                     const targetUrl = LtxCard.buildSearchUrl(site.urlTemplate, searchTerm);
-                    openAuditSearchPopup(targetUrl, e);
-                    // selector가 있으면 백그라운드로 스크랩 후 자동 입력
+                    // selector가 있으면 작업 등록 후 팝업 열기 (차단 시 팝업 DOM 브리지 자동 전환)
                     if (site.selectors && Object.keys(site.selectors).length) {
                         scrapeAndFill(site, searchTerm, panel);
                     }
+                    openAuditSearchPopup(targetUrl, e);
                 });
                 btn.addEventListener('mousedown', (e) => {
                     if (e.button === 1) {
@@ -2107,6 +2338,7 @@ const LtxModal = (() => {
 
     return {
         init,
+        initPopupScrapeBridge,
         openActorManagerModal,
         openExtSitesManagerModal,
         openIdbAuditModal,

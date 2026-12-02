@@ -136,6 +136,8 @@ function updateMainButtonCounter(tempText) {
     const labelEl = mainBtn?.querySelector('.ltx-dataload-label');
     const scrollLabel = document.querySelector('.ltx-menu-autoscroll-label');
     if (scrollLabel) scrollLabel.textContent = isAutoScrolling ? '자동 스크롤 정지' : '자동 스크롤';
+    const missingLabel = document.querySelector('.ltx-idb-missing-count');
+    if (missingLabel) missingLabel.textContent = `누락 데이터 정리 (${LtxIDB.getMissingDataCount()})`;
     if (!mainBtn || !labelEl) return;
     mainBtn.classList.toggle('scrolling', isAutoScrolling);
     const cachedSize = LtxIDB.items.size;

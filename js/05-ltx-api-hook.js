@@ -50,12 +50,14 @@ function mergeResponseData(jsonData) {
     }
 }
 
-const IS_BG_SYNC_FRAME = (window.name === 'ltx_bg_sync_win')
-    || (window.self !== window.top && window.name === 'ltx_bg_sync_frame');
-const bgSyncChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('ltx_bg_sync_v1') : null;
+const IS_LTX_HOST = (location.hostname === 'ltxlib.dpdns.org');
+const IS_BG_SYNC_FRAME = IS_LTX_HOST && ((window.name === 'ltx_bg_sync_win')
+    || (window.self !== window.top && window.name === 'ltx_bg_sync_frame'));
+const bgSyncChannel = (IS_LTX_HOST && typeof BroadcastChannel === 'function') ? new BroadcastChannel('ltx_bg_sync_v1') : null;
 
-const origDecrypt = crypto.subtle.decrypt.bind(crypto.subtle);
-crypto.subtle.decrypt = async function (algorithm, key, data) {
+if (IS_LTX_HOST) {
+    const origDecrypt = crypto.subtle.decrypt.bind(crypto.subtle);
+    crypto.subtle.decrypt = async function (algorithm, key, data) {
     const decryptedBuffer = await origDecrypt(algorithm, key, data);
     try {
         if (algorithm && algorithm.additionalData) {
@@ -83,11 +85,12 @@ crypto.subtle.decrypt = async function (algorithm, key, data) {
         }
     } catch (e) { }
     return decryptedBuffer;
-};
+    };
 
-if (!IS_BG_SYNC_FRAME) {
-    LtxIDB.loadAll(() => {
-        updateMainButtonCounter();
-        requestAnimationFrame(() => LtxCard.injectAliasActorCards(LtxModal.openListPickerModal, flashStatus));
-    });
+    if (!IS_BG_SYNC_FRAME) {
+        LtxIDB.loadAll(() => {
+            updateMainButtonCounter();
+            requestAnimationFrame(() => LtxCard.injectAliasActorCards(LtxModal.openListPickerModal, flashStatus));
+        });
+    }
 }
