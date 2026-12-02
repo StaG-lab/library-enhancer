@@ -88,7 +88,7 @@ const LtxUtil = (() => {
         remove(key) {
             try {
                 localStorage.removeItem(key);
-            } catch (e) {}
+            } catch (e) { }
         }
     };
 
@@ -100,7 +100,7 @@ const LtxUtil = (() => {
                 await navigator.clipboard.writeText(str);
                 return true;
             }
-        } catch (e) {}
+        } catch (e) { }
 
         const ta = document.createElement('textarea');
         ta.value = str;
@@ -111,7 +111,7 @@ const LtxUtil = (() => {
         let ok = false;
         try {
             ok = document.execCommand('copy');
-        } catch (e) {}
+        } catch (e) { }
         ta.remove();
         return ok;
     }
@@ -159,6 +159,16 @@ const LtxUtil = (() => {
         return serverGenres;
     }
 
+    /**
+     * KST(UTC+9) 기준 yyyy-mm-dd-hh-mm-ss 형식의 날짜 문자열 반환
+     */
+    function formatKstDate() {
+        const now = new Date();
+        const kstOffsetMs = 9 * 60 * 60 * 1000;
+        const kst = new Date(now.getTime() + kstOffsetMs);
+        return kst.toISOString().slice(0, 19).replace(/[:T]/g, '-');
+    }
+
     return {
         extractChosung,
         isChosungQuery,
@@ -171,7 +181,8 @@ const LtxUtil = (() => {
         downloadJson,
         selectLocalFiles,
         setServerGenres,
-        getServerGenres
+        getServerGenres,
+        formatKstDate
     };
 })();
 

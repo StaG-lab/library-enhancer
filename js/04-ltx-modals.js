@@ -1,6 +1,6 @@
 /* ==========================================================================
  * MODULE 4: 통합 관리 모달 5종 UI (LtxModal)
- *   - openActorManagerModal (저장된 배우 / no-data 스킵[AVBASE·번역·복사] / 무시된 배우)
+ *   - openActorManagerModal (저장된 배우 / 알수없는 배우 / 무시된 배우)
  *   - openExtSitesManagerModal (외부 검색 사이트 관리)
  *   - openIdbAuditModal (IndexedDB 누락 데이터 점검/정리)
  *   - openActorKoEnSearchModal (한글/초성/영문 자동완성 검색)
@@ -29,7 +29,7 @@ const LtxModal = (() => {
                 existing.location.href = url;
                 existing.focus();
                 return;
-            } catch (_) {}
+            } catch (_) { }
         }
         const left = Math.max(0, Math.round((window.screen.width - w) / 2));
         const top = Math.max(0, Math.round((window.screen.height - h) / 2));
@@ -53,8 +53,8 @@ const LtxModal = (() => {
             fixedHeight: true,
             innerHtml: `
                 <div class="ltx-modal-tabs">
-                    <button type="button" class="ltx-modal-tab active" data-tab="cached">저장된 배우 캐시 (${LtxActor.actorCache.size})</button>
-                    <button type="button" class="ltx-modal-tab" data-tab="nodata">no-data 스킵 목록 (${LtxActor.noDataCache.size})</button>
+                    <button type="button" class="ltx-modal-tab active" data-tab="cached">저장된 배우 (${LtxActor.actorCache.size})</button>
+                    <button type="button" class="ltx-modal-tab" data-tab="nodata">알수없는 배우 (${LtxActor.noDataCache.size})</button>
                     <button type="button" class="ltx-modal-tab" data-tab="ignored">무시된 배우 (${LtxActor.ignoredCache.size})</button>
                 </div>
                 <div class="ltx-modal-toolbar">
@@ -304,8 +304,8 @@ const LtxModal = (() => {
 
         function renderList() {
             closeExtPopover();
-            modal.querySelector('[data-tab="cached"]').textContent = `저장된 배우 캐시 (${LtxActor.actorCache.size})`;
-            modal.querySelector('[data-tab="nodata"]').textContent = `no-data 스킵 목록 (${LtxActor.noDataCache.size})`;
+            modal.querySelector('[data-tab="cached"]').textContent = `저장된 배우 (${LtxActor.actorCache.size})`;
+            modal.querySelector('[data-tab="nodata"]').textContent = `알수없는 배우 (${LtxActor.noDataCache.size})`;
             modal.querySelector('[data-tab="ignored"]').textContent = `무시된 배우 (${LtxActor.ignoredCache.size})`;
             repBanner.style.display = (filterRep && currentTab === 'cached') ? 'flex' : 'none';
             if (filterRep) modal.querySelector('.ltx-rep-filter-text').textContent = filterRep;
@@ -327,7 +327,7 @@ const LtxModal = (() => {
                 }).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
 
                 filteredJNames = list.map(it => it.jName);
-                if (!list.length) { bodyEl.innerHTML = `<div class="ltx-modal-empty">일치하는 배우 캐시가 없습니다.</div>`; updateSelUI(); renderPagination(0, 0, 0); return; }
+                if (!list.length) { bodyEl.innerHTML = `<div class="ltx-modal-empty">일치하는 배우가 없습니다.</div>`; updateSelUI(); renderPagination(0, 0, 0); return; }
 
                 const start = (page - 1) * PAGE_SIZE, end = Math.min(list.length, start + sliceLimit);
                 const frag = document.createDocumentFragment();
@@ -371,7 +371,7 @@ const LtxModal = (() => {
                 const list = Array.from(LtxActor.noDataCache).filter(n => !rawQuery || LtxUtil.matchStringOrChosung(n, qL, qC, useCho) > 0).sort();
                 filteredJNames = list;
                 if (!list.length) {
-                    bodyEl.innerHTML = `<div class="ltx-modal-empty">no-data 스킵 목록이 비어 있습니다.</div>`;
+                    bodyEl.innerHTML = `<div class="ltx-modal-empty">알수없는 배우 목록이 비어 있습니다.</div>`;
                     updateSelUI();
                     renderPagination(0, 0, 0);
                     return;
@@ -576,7 +576,7 @@ const LtxModal = (() => {
 
     // 외부 사이트 수정 모달 (selector 설정 포함)
     function openExtSiteEditModal(site, onClose) {
-        const selectorFields = ['code','title','actors','maker','date','director','genres','cover','shot'];
+        const selectorFields = ['code', 'title', 'actors', 'maker', 'date', 'director', 'genres', 'cover', 'shot'];
         const { modal } = LtxUI.createModal({
             title: `외부 사이트 수정: ${LtxUtil.escapeHtml(site.name)}`,
             narrow: true,
@@ -686,7 +686,7 @@ const LtxModal = (() => {
         try {
             const u = new URL(url);
             headers['Referer'] = u.origin + '/';
-        } catch (_) {}
+        } catch (_) { }
         return headers;
     }
 
@@ -703,7 +703,7 @@ const LtxModal = (() => {
                 try {
                     const next = new URL(loc, finalUrl).href;
                     return { html, finalUrl, redirectTo: next };
-                } catch (_) {}
+                } catch (_) { }
             }
         }
         // HTML 내부 메타/JS 리다이렉트
@@ -727,7 +727,7 @@ const LtxModal = (() => {
         const raw = String(err?.error || err?.message || err || '');
         const blocked = /blocked by the user|Refused to connect|not allowed|permission|denied/i.test(raw);
         let host = '';
-        try { host = new URL(url).hostname; } catch (_) {}
+        try { host = new URL(url).hostname; } catch (_) { }
         const e = new Error(raw || '요청 실패');
         e.blocked = blocked;
         e.host = host;
@@ -743,13 +743,13 @@ const LtxModal = (() => {
         const metaRe = /<meta[^>]+http-equiv\s*=\s*["']?refresh["']?[^>]*content\s*=\s*["']?[^"'>]*?url\s*=\s*([^"'>\s]+)/i;
         let m = html.match(metaRe);
         if (m) {
-            try { return new URL(m[1].trim(), baseUrl).href; } catch (_) {}
+            try { return new URL(m[1].trim(), baseUrl).href; } catch (_) { }
         }
         // location.href = "..." / location.replace("...")
         const jsRe = /(?:window\.)?location(?:\.href|\.replace)?\s*(?:=|\()\s*["']([^"']+)["']/i;
         m = html.match(jsRe);
         if (m) {
-            try { return new URL(m[1].trim(), baseUrl).href; } catch (_) {}
+            try { return new URL(m[1].trim(), baseUrl).href; } catch (_) { }
         }
         return null;
     }
@@ -792,9 +792,9 @@ const LtxModal = (() => {
     // selector로 데이터 추출
     function extractBySelectors(doc, selectors) {
         const result = {};
-        const textFields = ['code','title','maker','date','director'];
-        const arrayFields = ['actors','genres'];
-        const imgFields = ['cover','shot'];
+        const textFields = ['code', 'title', 'maker', 'date', 'director'];
+        const arrayFields = ['actors', 'genres'];
+        const imgFields = ['cover', 'shot'];
         for (const [field, selector] of Object.entries(selectors)) {
             if (!selector) continue;
             try {
@@ -821,7 +821,7 @@ const LtxModal = (() => {
                     }
                     if (url && /^https?:\/\//i.test(url)) result[field] = url;
                 }
-            } catch (_) {}
+            } catch (_) { }
         }
         return result;
     }
@@ -835,7 +835,7 @@ const LtxModal = (() => {
         if (Array.isArray(serverGenres)) {
             serverGenres.forEach(g => { if (g && g.code && g.name) map[g.name] = g.code; });
         } else if (typeof serverGenres === 'object') {
-            Object.entries(serverGenres).forEach(([k,v]) => { map[v] = k; });
+            Object.entries(serverGenres).forEach(([k, v]) => { map[v] = k; });
         }
         return genreNames.map(n => map[n] || n);
     }
@@ -1004,7 +1004,7 @@ const LtxModal = (() => {
 
         function destroyBgSyncWindow() {
             if (bgSyncWin && !bgSyncWin.closed) {
-                try { bgSyncWin.close(); } catch (_) {}
+                try { bgSyncWin.close(); } catch (_) { }
             }
             bgSyncWin = null;
             bgSyncWinLoaded = false;
@@ -1038,7 +1038,7 @@ const LtxModal = (() => {
                         if (src && /^https?:\/\//i.test(src)) return src.trim();
                     }
                 }
-            } catch (_) {}
+            } catch (_) { }
             return '';
         }
 
@@ -1092,7 +1092,7 @@ const LtxModal = (() => {
                     let qVal = '';
                     try {
                         qVal = new URL(reqUrl, location.origin).searchParams.get('q') || '';
-                    } catch (_) {}
+                    } catch (_) { }
                     const list = Array.isArray(data.items) ? data.items : [];
                     let matched = list.find(it => it?.code && LtxUtil.normalizeCode(it.code) === normTarget) || null;
                     if (!matched && (!qVal || LtxUtil.normalizeCode(qVal) !== normTarget)) return;
@@ -1138,13 +1138,13 @@ const LtxModal = (() => {
                             win.dispatchEvent(new win.PopStateEvent('popstate'));
                             navigatedBySpa = true;
                         }
-                    } catch (_) {}
+                    } catch (_) { }
                     if (!navigatedBySpa) {
                         win.location.href = targetUrl;
                     } else {
                         fallbackTimerId = setTimeout(() => {
                             if (!settled && bgSyncWin && !bgSyncWin.closed) {
-                                try { bgSyncWin.location.href = targetUrl; } catch (_) {}
+                                try { bgSyncWin.location.href = targetUrl; } catch (_) { }
                             }
                         }, 3000);
                     }
@@ -1835,7 +1835,7 @@ const LtxModal = (() => {
         modal.querySelector('#idb-user-backup').addEventListener('click', () => {
             const payload = LtxIDB.exportUserEditedPayload();
             if (!payload.count) { alert('백업할 직접 입력 데이터가 없습니다.'); return; }
-            const dateStr = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+            const dateStr = LtxUtil.formatKstDate();
             LtxUtil.downloadJson(payload, `ltx-user-edited-backup-${dateStr}.json`);
             if (deps.notifyFn) deps.notifyFn(`직접 입력 데이터 ${payload.count}건 백업 완료`);
         });
@@ -1977,7 +1977,7 @@ const LtxModal = (() => {
             const raw = searchInput.value.trim(), qL = raw.toLowerCase(), qC = qL.replace(/\s+/g, ''), useCho = LtxUtil.isChosungQuery(raw);
             resultsEl.innerHTML = '';
             const all = Array.from(LtxActor.actorCache.values());
-            if (!all.length) { resultsEl.innerHTML = `<div class="ltx-modal-empty">저장된 배우 캐시가 없습니다.</div>`; allMatches = []; currentMatches = []; return; }
+            if (!all.length) { resultsEl.innerHTML = `<div class="ltx-modal-empty">저장된 배우가 없습니다.</div>`; allMatches = []; currentMatches = []; return; }
 
             if (!raw) {
                 allMatches = all.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));

@@ -152,7 +152,7 @@ const LtxActor = (() => {
 
     function updateStatsUI() {
         const manageLabel = document.querySelector('.ltx-actor-manage-label');
-        if (manageLabel) manageLabel.textContent = `배우 캐시 / 스킵 관리 (${actorCache.size} / ${noDataCache.size})`;
+        if (manageLabel) manageLabel.textContent = `배우 이름 정리 (${actorCache.size} / ${noDataCache.size})`;
 
         const cacheCountLabel = document.querySelector('.ltx-actor-cache-count');
         if (cacheCountLabel && typeof LtxCard !== 'undefined') {
@@ -525,13 +525,13 @@ const LtxActor = (() => {
             description: '백업 파일(JSON)에 포함할 항목을 선택하세요.',
             confirmLabel: '선택 항목 백업 다운로드',
             items: [
-                { id: 'actors', label: '저장된 배우 캐시', countText: `${actorCache.size}명`, checked: true },
-                { id: 'nodata', label: 'no-data 스킵 목록', countText: `${noDataCache.size}명`, checked: true },
-                { id: 'ignored', label: '무시된 배우 목록', countText: `${ignoredCache.size}명`, checked: true },
-                { id: 'extsites', label: '외부 검색 사이트(extLink)', countText: `${extSites.length}개`, checked: true },
-                { id: 'counts', label: '배우별 작품 수 캐시', countText: `${actorCountsMap.size}명`, checked: true },
-                { id: 'want', label: '보고 싶음 목록 (찜)', countText: `${LtxCard.getMergedWantSet().size}편`, checked: true },
-                { id: 'items', label: 'IndexedDB 누적 작품 카탈로그', sub: '(용량 큼)', countText: `${LtxIDB.items.size}편`, checked: false }
+                { id: 'actors', label: '저장된 배우', countText: `${actorCache.size}명`, checked: true },
+                { id: 'nodata', label: '알수없는 배우', countText: `${noDataCache.size}명`, checked: true },
+                { id: 'ignored', label: '무시된 배우', countText: `${ignoredCache.size}명`, checked: true },
+                { id: 'extsites', label: '외부 검색 사이트', countText: `${extSites.length}개`, checked: true },
+                { id: 'counts', label: '배우별 작품 수', countText: `${actorCountsMap.size}명`, checked: true },
+                { id: 'want', label: '보고 싶음 목록 보조 데이터', countText: `${LtxCard.getMergedWantSet().size}편`, checked: true },
+                { id: 'items', label: '모든 작품 데이터', sub: '(용량 큼)', countText: `${LtxIDB.items.size}편`, checked: false }
             ],
             onConfirm(sel) {
                 if (sel.size === 0) { alert('백업할 항목을 하나 이상 선택해 주세요.'); return; }
@@ -549,7 +549,7 @@ const LtxActor = (() => {
                 if (sel.has('want')) payload.wantCodes = Array.from(LtxCard.getMergedWantSet());
                 if (sel.has('items')) payload.items = Array.from(LtxIDB.items.values());
 
-                const dateStr = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+                const dateStr = LtxUtil.formatKstDate();
                 LtxUtil.downloadJson(payload, `ltx-selective-backup-${dateStr}.json`);
                 LtxUI.closeActiveModal();
                 if (notifyFn) notifyFn('선택 백업 완료');
@@ -595,8 +595,8 @@ const LtxActor = (() => {
                     confirmLabel: '선택 항목 복원 실행',
                     items: [
                         { id: 'actors', label: '배우 캐시', countText: `${actorLen}명`, checked: actorLen > 0, disabled: actorLen === 0 },
-                        { id: 'nodata', label: 'no-data 스킵 목록', countText: `${merged.noData.size}명`, checked: merged.noData.size > 0, disabled: merged.noData.size === 0 },
-                        { id: 'ignored', label: '무시된 배우 목록', countText: `${merged.ignored.size}명`, checked: merged.ignored.size > 0, disabled: merged.ignored.size === 0 },
+                        { id: 'nodata', label: '알수없는 배우', countText: `${merged.noData.size}명`, checked: merged.noData.size > 0, disabled: merged.noData.size === 0 },
+                        { id: 'ignored', label: '무시된 배우', countText: `${merged.ignored.size}명`, checked: merged.ignored.size > 0, disabled: merged.ignored.size === 0 },
                         { id: 'extsites', label: '외부 검색 사이트(extLink)', countText: `${merged.sites.length}개`, checked: merged.sites.length > 0, disabled: merged.sites.length === 0 },
                         { id: 'counts', label: '배우별 작품 수 캐시', countText: `${countLen}명`, checked: countLen > 0, disabled: countLen === 0 },
                         { id: 'want', label: '보고 싶음 목록 (찜)', countText: `${merged.want.size}편`, checked: merged.want.size > 0, disabled: merged.want.size === 0 },
@@ -686,13 +686,13 @@ const LtxActor = (() => {
                 }
             },
             items: [
-                { id: 'actors', label: '저장된 배우 캐시', countText: `${actorCache.size}명`, checked: false },
-                { id: 'nodata', label: 'no-data 스킵 목록', countText: `${noDataCache.size}명`, checked: false },
-                { id: 'ignored', label: '무시된 배우 목록', countText: `${ignoredCache.size}명`, checked: false },
-                { id: 'counts', label: '배우별 작품 수 캐시', countText: `${actorCountsMap.size}명`, checked: false },
-                { id: 'extsites', label: '외부 검색 사이트 설정 (기본값 복원)', countText: `${LtxCard.getExtSites().length}개`, checked: false },
-                { id: 'want', label: '확장 보고 싶음(찜) 보조 목록', countText: `${LtxCard.getExtraWantSet().size}편`, checked: false },
-                { id: 'idb', label: 'IndexedDB 누적 작품 데이터 전체', countText: `${LtxIDB.items.size}편`, checked: false }
+                { id: 'actors', label: '저장된 배우', countText: `${actorCache.size}명`, checked: false },
+                { id: 'nodata', label: '알수없는 배우', countText: `${noDataCache.size}명`, checked: false },
+                { id: 'ignored', label: '무시된 배우', countText: `${ignoredCache.size}명`, checked: false },
+                { id: 'counts', label: '배우별 작품 수', countText: `${actorCountsMap.size}명`, checked: false },
+                { id: 'extsites', label: '외부 검색 사이트', countText: `${LtxCard.getExtSites().length}개`, checked: false },
+                { id: 'want', label: '보고 싶음 목록 보조 데이터', countText: `${LtxCard.getExtraWantSet().size}편`, checked: false },
+                { id: 'idb', label: '모든 작품 데이터', countText: `${LtxIDB.items.size}편`, checked: false }
             ],
             async onConfirm(sel) {
                 if (sel.size === 0) { alert('초기화할 항목을 하나 이상 체크해 주세요.'); return; }
