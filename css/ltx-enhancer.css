@@ -114,6 +114,22 @@
     margin: 4px 2px;
 }
 
+/* 드롭다운 메뉴 상단 타이틀 (확장 프로그램 이름 강조) */
+.ltx-dropdown-title {
+    background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
+    color: #ffffff;
+    font-size: 0.8125rem;
+    font-weight: 800;
+    letter-spacing: 0.03em;
+    padding: 9px 10px;
+    border-radius: 8px;
+    text-align: center;
+    cursor: default;
+    user-select: none;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
 /* 대표 이름이 지정된 배우들의 .tag-name 색상 강조 */
 .tag-name.ltx-rep-tag-highlight {
     color: #34d399 !important;

@@ -54,6 +54,12 @@ function mountHeaderControls() {
     };
     const addDivider = () => { const d = document.createElement('div'); d.className = 'ltx-dropdown-divider'; menu.appendChild(d); };
 
+    // 드롭다운 상단 타이틀 (다른 메뉴와 구분되는 강조 스타일)
+    const titleEl = document.createElement('div');
+    titleEl.className = 'ltx-dropdown-title';
+    titleEl.textContent = 'Jasna LTX Library Enhencer';
+    menu.appendChild(titleEl);
+
     addMenuItem('자동 스크롤', () => {
         if (isAutoScrolling) { toggleAutoScroll(); return; }
         if (location.hostname === 'ltxlib.dpdns.org' && location.pathname === '/' && !location.search) { toggleAutoScroll(); return; }
@@ -68,9 +74,8 @@ function mountHeaderControls() {
     addMenuItem('CSV 파일 병합', handleMergeCsvFiles);
     addDivider();
     addMenuItem(`외부 사이트 관리 (${LtxCard.getExtSites().length}/${LtxCard.MAX_EXT_SITES})`, LtxModal.openExtSitesManagerModal, 'ltx-ext-sites-count');
-    addMenuItem('누락 데이터 정리', LtxModal.openIdbAuditModal);
+    addMenuItem(`누락 데이터 정리 (${LtxIDB.getMissingDataCount()})`, LtxModal.openIdbAuditModal);
     addMenuItem(`배우 이름 정리 (${LtxActor.actorCache.size})`, () => LtxModal.openActorManagerModal('cached'), 'ltx-actor-manage-label');
-    //addMenuItem(`누락된 배우이름 일괄 조회 (누락 ${LtxActor.noDataCache.size}명)`, () => LtxActor.batchLookupUnfetched(flashStatus), 'ltx-actor-batch-label');
     addDivider();
     addMenuItem('캐시·설정 백업', () => LtxActor.openSelectiveBackupModal(flashStatus), 'ltx-actor-cache-count');
     addMenuItem('캐시·설정 복원', () => LtxActor.openSelectiveRestoreModal(flashStatus));

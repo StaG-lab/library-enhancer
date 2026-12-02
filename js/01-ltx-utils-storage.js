@@ -585,6 +585,21 @@ const LtxIDB = (() => {
         if (pendingUpserts.size > 0) flushUpserts();
     });
 
+    /**
+     * link, actors, cover 중 하나라도 누락된 작품 수 반환 (audit 모달의 all_missing 로직과 동일)
+     */
+    function getMissingDataCount() {
+        let count = 0;
+        for (const item of accumulatedItems.values()) {
+            if (!item?.code) continue;
+            const ml = !item.link || !String(item.link).trim();
+            const ma = !Array.isArray(item.actors) || item.actors.length === 0;
+            const mc = !item.cover || !String(item.cover).trim();
+            if (ml || ma || mc) count++;
+        }
+        return count;
+    }
+
     return {
         items: accumulatedItems,
         loadAll,
@@ -596,6 +611,7 @@ const LtxIDB = (() => {
         saveUserEditedItem,
         removeUserEditedCodes,
         exportUserEditedPayload,
-        importUserEditedItems
+        importUserEditedItems,
+        getMissingDataCount
     };
 })();
