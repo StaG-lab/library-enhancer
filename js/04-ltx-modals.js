@@ -1153,8 +1153,8 @@ const LtxModal = (() => {
                 <div class="ltx-modal-toolbar">
                     <input type="text" class="ltx-modal-search" id="idb-audit-search" placeholder="품번(code) 또는 제목 검색…" />
                     <button type="button" class="ltx-modal-action-btn primary" id="idb-sync-all" title="현재 필터의 누락 작품들을 서버(?q=품번)에서 백그라운드로 조회해 갱신된 데이터를 업데이트">누락 일괄 업데이트</button>
-                    <button type="button" class="ltx-modal-action-btn" id="idb-user-backup" title="사용자가 직접 입력·수정한 데이터만 JSON으로 백업">직접 입력 백업 (<span id="idb-user-cnt">0</span>)</button>
-                    <button type="button" class="ltx-modal-action-btn" id="idb-user-restore" title="백업한 직접 입력 데이터(JSON) 복원">직접 입력 복원</button>
+                    <button type="button" class="ltx-modal-action-btn" id="idb-user-backup" title="사용자가 직접 입력하여 누락 수정한 데이터만 JSON으로 백업">누락 수정 백업 (<span id="idb-user-cnt">0</span>)</button>
+                    <button type="button" class="ltx-modal-action-btn" id="idb-user-restore" title="백업한 누락 수정 데이터(JSON) 복원">누락 수정 복원</button>
                     <button type="button" class="ltx-modal-action-btn warning" id="idb-del-sel">선택 삭제 (<span id="idb-sel-cnt">0</span>)</button>
                     <button type="button" class="ltx-modal-action-btn danger" id="idb-del-all" style="color:#f87171;">현재 필터 전체 삭제</button>
                 </div>
@@ -1307,7 +1307,8 @@ const LtxModal = (() => {
                     blocked = true;
                 }
                 // X-Frame-Options/CSP로 iframe 로드가 차단된 경우 백그라운드 탭(GM_openInTab)으로 전환
-                if (blocked) openBgSyncTab(frame.src || targetUrl);
+                // if (blocked) openBgSyncTab(frame.src || targetUrl);
+                if (blocked) openBgSyncPopup(frame.src || targetUrl);
             });
             frame.src = targetUrl;
             document.body.appendChild(frame);
@@ -2159,10 +2160,10 @@ const LtxModal = (() => {
         });
         modal.querySelector('#idb-user-backup').addEventListener('click', () => {
             const payload = LtxIDB.exportUserEditedPayload();
-            if (!payload.count) { alert('백업할 직접 입력 데이터가 없습니다.'); return; }
+            if (!payload.count) { alert('백업할 누락 수정 데이터가 없습니다.'); return; }
             const dateStr = LtxUtil.formatKstDate();
             LtxUtil.downloadJson(payload, `ltx-user-edited-backup-${dateStr}.json`);
-            if (deps.notifyFn) deps.notifyFn(`직접 입력 데이터 ${payload.count}건 백업 완료`);
+            if (deps.notifyFn) deps.notifyFn(`누락 수정 데이터 ${payload.count}건 백업 완료`);
         });
         modal.querySelector('#idb-user-restore').addEventListener('click', () => {
             LtxUtil.selectLocalFiles('.json,application/json', async (files) => {
@@ -2173,7 +2174,7 @@ const LtxModal = (() => {
                         if (Array.isArray(parsed)) combined.push(...parsed);
                         else if (parsed && Array.isArray(parsed.items)) combined.push(...parsed.items);
                     }
-                    if (!combined.length) { alert('복원할 직접 입력 데이터가 파일에 없습니다.'); return; }
+                    if (!combined.length) { alert('복원할 누락 수정 데이터가 파일에 없습니다.'); return; }
                     const restoredCount = await LtxIDB.importUserEditedItems(combined);
                     if (typeof LtxCard !== 'undefined') {
                         LtxCard.refreshUserPatchedCards?.();
@@ -2182,7 +2183,7 @@ const LtxModal = (() => {
                     }
                     if (typeof LtxActor !== 'undefined') LtxActor.refreshAllTagNames?.();
                     if (deps.updateMainBtnFn) deps.updateMainBtnFn();
-                    if (deps.notifyFn) deps.notifyFn(`직접 입력 데이터 ${restoredCount}건 복원 완료`);
+                    if (deps.notifyFn) deps.notifyFn(`누락 수정 데이터 ${restoredCount}건 복원 완료`);
                     renderAudit();
                 } catch (err) {
                     alert(`백업 파일 복원 오류: ${err.message}`);

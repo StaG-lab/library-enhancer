@@ -572,7 +572,7 @@ const LtxActor = (() => {
                 { id: 'extsites', label: '외부 검색 사이트', countText: `${extSites.length}개`, checked: true },
                 { id: 'counts', label: '배우별 작품 수', countText: `${actorCountsMap.size}명`, checked: true },
                 { id: 'want', label: '보고 싶음 목록 보조 데이터', countText: `${LtxCard.getMergedWantSet().size}편`, checked: true },
-                { id: 'userEdited', label: '직접 입력 데이터', countText: `${userEditedPayload.count}편`, checked: true },
+                { id: 'userEdited', label: '누락 수정 데이터', countText: `${userEditedPayload.count}편`, checked: true },
                 { id: 'items', label: '모든 작품 데이터', sub: '(용량 큼)', countText: `${LtxIDB.items.size}편`, checked: false }
             ],
             onConfirm(sel) {
@@ -658,7 +658,7 @@ const LtxActor = (() => {
                         { id: 'extsites', label: '외부 검색 사이트(extLink)', countText: `${merged.sites.length}개`, checked: merged.sites.length > 0, disabled: merged.sites.length === 0 },
                         { id: 'counts', label: '배우별 작품 수 캐시', countText: `${countLen}명`, checked: countLen > 0, disabled: countLen === 0 },
                         { id: 'want', label: '보고 싶음 목록 (찜)', countText: `${merged.want.size}편`, checked: merged.want.size > 0, disabled: merged.want.size === 0 },
-                        { id: 'userEdited', label: '직접 입력 데이터', countText: `${merged.userEdited.size}편`, checked: merged.userEdited.size > 0, disabled: merged.userEdited.size === 0 },
+                        { id: 'userEdited', label: '누락 수정 데이터', countText: `${merged.userEdited.size}편`, checked: merged.userEdited.size > 0, disabled: merged.userEdited.size === 0 },
                         { id: 'items', label: 'IndexedDB 누적 작품 카탈로그', countText: `${merged.items.size}편`, checked: merged.items.size > 0, disabled: merged.items.size === 0 }
                     ],
                     async onConfirm(sel) {
