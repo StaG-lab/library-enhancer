@@ -1148,7 +1148,7 @@ const LtxModal = (() => {
                     <button type="button" class="ltx-modal-tab" data-filter="no_link">link 누락</button>
                     <button type="button" class="ltx-modal-tab" data-filter="no_actors">actors 누락</button>
                     <button type="button" class="ltx-modal-tab" data-filter="no_cover">cover 누락</button>
-                    <button type="button" class="ltx-modal-tab" data-filter="user_edited">직접 편집</button>
+                    <button type="button" class="ltx-modal-tab" data-filter="user_edited">누락 수정</button>
                 </div>
                 <div class="ltx-modal-toolbar">
                     <input type="text" class="ltx-modal-search" id="idb-audit-search" placeholder="품번(code) 또는 제목 검색…" />
@@ -1172,7 +1172,9 @@ const LtxModal = (() => {
         let isBatchSyncing = false;
         let batchSyncAborted = false;
         let syncingSingleCode = null;
+        let bgSyncMode = null; // 'frame' | 'tab' | 'popup' | null
         let bgSyncFrame = null;
+        let bgSyncTab = null;
         let bgSyncWin = null;
         let bgSyncWinLoaded = false;
 
@@ -1235,8 +1237,10 @@ const LtxModal = (() => {
         syncStatusEl.addEventListener('scroll', hideCoverZoom, { passive: true });
 
         function isBgSyncWinAlive() {
-            if (bgSyncFrame) return Boolean(bgSyncFrame.isConnected && bgSyncWin && !bgSyncWin.closed);
-            return Boolean(bgSyncWin && !bgSyncWin.closed);
+            if (bgSyncMode === 'frame') return Boolean(bgSyncFrame && bgSyncFrame.isConnected && bgSyncWin && !bgSyncWin.closed);
+            if (bgSyncMode === 'tab') return Boolean(bgSyncTab && !bgSyncTab.closed);
+            if (bgSyncMode === 'popup') return Boolean(bgSyncWin && !bgSyncWin.closed);
+            return false;
         }
 
         function destroyBgSyncWindow() {
@@ -1244,30 +1248,51 @@ const LtxModal = (() => {
                 try { bgSyncFrame.remove(); } catch (_) { }
                 bgSyncFrame = null;
             }
+            if (bgSyncTab && !bgSyncTab.closed) {
+                try { bgSyncTab.close(); } catch (_) { }
+            }
+            bgSyncTab = null;
             if (bgSyncWin && !bgSyncWin.closed) {
                 try { bgSyncWin.close(); } catch (_) { }
             }
             bgSyncWin = null;
+            bgSyncMode = null;
             bgSyncWinLoaded = false;
         }
 
         function openBgSyncPopup(targetUrl) {
             destroyBgSyncWindow();
+            bgSyncMode = 'popup';
             bgSyncWin = window.open(
                 targetUrl,
                 'ltx_bg_sync_win',
-                'popup=yes,width=360,height=220,left=9999,top=9999,resizable=yes,scrollbars=yes'
+                'popup=yes,width=1,height=1,left=9999,top=9999,resizable=yes,scrollbars=yes'
             );
             return bgSyncWin;
+        }
+
+        function openBgSyncTab(targetUrl) {
+            destroyBgSyncWindow();
+            if (typeof GM_openInTab !== 'function') return openBgSyncPopup(targetUrl);
+            try {
+                const tabUrl = targetUrl.includes('#') ? targetUrl : `${targetUrl}#ltx_bg_sync=1`;
+                const tab = GM_openInTab(tabUrl, { active: false, insert: true, setParent: true });
+                if (!tab || tab.closed) return openBgSyncPopup(targetUrl);
+                bgSyncMode = 'tab';
+                bgSyncTab = tab;
+                return tab;
+            } catch (_) {
+                return openBgSyncPopup(targetUrl);
+            }
         }
 
         function openBgSyncWindow(initialCode) {
             const targetUrl = `https://ltxlib.dpdns.org/?q=${encodeURIComponent(initialCode)}`;
             if (isBgSyncWinAlive()) {
-                return bgSyncWin;
+                return bgSyncTab || bgSyncWin;
             }
             destroyBgSyncWindow();
-            bgSyncWinLoaded = false;
+            bgSyncMode = 'frame';
             const frame = document.createElement('iframe');
             frame.name = 'ltx_bg_sync_frame';
             frame.setAttribute('aria-hidden', 'true');
@@ -1281,8 +1306,8 @@ const LtxModal = (() => {
                 } catch (_) {
                     blocked = true;
                 }
-                // X-Frame-Options/CSP로 iframe 로드가 차단된 경우에만 기존 팝업 창으로 폴백
-                if (blocked) openBgSyncPopup(frame.src || targetUrl);
+                // X-Frame-Options/CSP로 iframe 로드가 차단된 경우 백그라운드 탭(GM_openInTab)으로 전환
+                if (blocked) openBgSyncTab(frame.src || targetUrl);
             });
             frame.src = targetUrl;
             document.body.appendChild(frame);
@@ -1310,6 +1335,21 @@ const LtxModal = (() => {
         }
 
         async function waitForDomCover(win, code, maxWaitMs = 1500) {
+            if (bgSyncMode === 'tab' && typeof BroadcastChannel === 'function') {
+                return new Promise((resolve) => {
+                    const normTarget = LtxUtil.normalizeCode(code);
+                    const ch = new BroadcastChannel('ltx_bg_sync_v1');
+                    const timer = setTimeout(() => { ch.close(); resolve(''); }, maxWaitMs);
+                    ch.onmessage = (e) => {
+                        const d = e.data;
+                        if (d && d.type === 'LTX_API_ITEMS_COVER' && d.code && LtxUtil.normalizeCode(d.code) === normTarget && d.cover) {
+                            clearTimeout(timer);
+                            ch.close();
+                            resolve(d.cover);
+                        }
+                    };
+                });
+            }
             const deadline = Date.now() + maxWaitMs;
             while (Date.now() <= deadline) {
                 if (!win || win.closed) return '';
@@ -1322,7 +1362,6 @@ const LtxModal = (() => {
 
         function fetchServerItemViaBgWindow(code) {
             return new Promise((resolve) => {
-                const win = bgSyncWin;
                 if (!isBgSyncWinAlive()) {
                     resolve({ ok: false, blocked: true, item: null });
                     return;
@@ -1330,6 +1369,7 @@ const LtxModal = (() => {
                 const normTarget = LtxUtil.normalizeCode(code);
                 const targetUrl = `https://ltxlib.dpdns.org/?q=${encodeURIComponent(code)}`;
                 let settled = false;
+                let retriedInPopup = false;
                 let timerId = null;
                 let fallbackTimerId = null;
                 let closedPollId = null;
@@ -1393,27 +1433,45 @@ const LtxModal = (() => {
                     }
                 }, 300);
 
-                timerId = setTimeout(() => {
-                    finish({ ok: false, item: null });
-                }, 9000);
+                const scheduleTimeout = () => {
+                    if (timerId) clearTimeout(timerId);
+                    timerId = setTimeout(() => {
+                        // 백그라운드 탭(GM_openInTab) 첫 로드에서 차단/스스로 실패 시 최소 팝업 창으로 폴백
+                        if (!settled && bgSyncMode === 'tab' && !bgSyncWinLoaded && !retriedInPopup) {
+                            retriedInPopup = true;
+                            const pop = openBgSyncPopup(targetUrl);
+                            if (pop && !pop.closed) {
+                                scheduleTimeout();
+                                return;
+                            }
+                        }
+                        finish({ ok: false, item: null });
+                    }, 9000);
+                };
+                scheduleTimeout();
 
                 if (bgSyncWinLoaded) {
-                    let navigatedBySpa = false;
-                    try {
-                        if (win.location && win.location.origin === location.origin) {
-                            win.history.pushState(null, '', `/?q=${encodeURIComponent(code)}`);
-                            win.dispatchEvent(new win.PopStateEvent('popstate'));
-                            navigatedBySpa = true;
-                        }
-                    } catch (_) { }
-                    if (!navigatedBySpa) {
-                        win.location.href = targetUrl;
+                    if (bgSyncMode === 'tab' && ch) {
+                        ch.postMessage({ type: 'LTX_BG_SYNC_NAVIGATE', code });
                     } else {
-                        fallbackTimerId = setTimeout(() => {
-                            if (!settled && isBgSyncWinAlive()) {
-                                try { bgSyncWin.location.href = targetUrl; } catch (_) { }
+                        const win = bgSyncWin;
+                        let navigatedBySpa = false;
+                        try {
+                            if (win && win.location && win.location.origin === location.origin) {
+                                win.history.pushState(null, '', `/?q=${encodeURIComponent(code)}`);
+                                win.dispatchEvent(new win.PopStateEvent('popstate'));
+                                navigatedBySpa = true;
                             }
-                        }, 3000);
+                        } catch (_) { }
+                        if (!navigatedBySpa) {
+                            if (win) win.location.href = targetUrl;
+                        } else {
+                            fallbackTimerId = setTimeout(() => {
+                                if (!settled && isBgSyncWinAlive() && bgSyncWin) {
+                                    try { bgSyncWin.location.href = targetUrl; } catch (_) { }
+                                }
+                            }, 3000);
+                        }
                     }
                 }
             });
@@ -1762,7 +1820,7 @@ const LtxModal = (() => {
                 no_link: 'link 누락',
                 no_actors: 'actors 누락',
                 no_cover: 'cover 누락',
-                user_edited: '직접 편집'
+                user_edited: '누락 수정'
             };
             modal.querySelectorAll('.ltx-modal-tab').forEach(t => {
                 const f = t.dataset.filter;
@@ -1799,7 +1857,7 @@ const LtxModal = (() => {
             pool = pool.slice().sort((a, b) => getAuditTimestamp(a.item) - getAuditTimestamp(b.item));
             currentFiltered = pool;
             selCntEl.textContent = String(selectedCodes.size);
-            bodyEl.innerHTML = pool.length ? '' : `<div class="ltx-modal-empty">${filterType === 'user_edited' ? '직접 편집한 작품 데이터가 없습니다.' : '누락된 작품 데이터가 없습니다.'}</div>`;
+            bodyEl.innerHTML = pool.length ? '' : `<div class="ltx-modal-empty">${filterType === 'user_edited' ? '누락이 보완된 작품이 없습니다.' : '누락된 작품이 없습니다.'}</div>`;
 
             const frag = document.createDocumentFragment();
             for (const { item, ml, ma, mc, isUserEdited } of pool.slice(0, 100)) {
@@ -1814,7 +1872,7 @@ const LtxModal = (() => {
                     <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;">
                         <input type="checkbox" class="ltx-row-select-chk" ${selectedCodes.has(item.code) ? 'checked' : ''} />
                         <div class="ltx-ext-site-info">
-                            <div class="ltx-ext-site-title">${LtxUtil.escapeHtml(item.code)} ${tags.length ? `<span style="color:#fbbf24;font-size:0.75rem;">[${tags.join(' · ')}]</span>` : `<span style="color:#4cd498;font-size:0.75rem;">[누락 없음]</span>`} ${isUserEdited ? `<span class="ltx-audit-edited-badge">직접 편집</span>` : ''} <span style="color:#94a3b8;font-size:0.72rem;font-weight:400;margin-left:4px;">${LtxUtil.escapeHtml(dateLabel)}</span></div>
+                            <div class="ltx-ext-site-title">${LtxUtil.escapeHtml(item.code)} ${tags.length ? `<span style="color:#fbbf24;font-size:0.75rem;">[${tags.join(' · ')}]</span>` : `<span style="color:#4cd498;font-size:0.75rem;">[누락 없음]</span>`} ${isUserEdited ? `<span class="ltx-audit-edited-badge">누락 수정</span>` : ''} <span style="color:#94a3b8;font-size:0.72rem;font-weight:400;margin-left:4px;">${LtxUtil.escapeHtml(dateLabel)}</span></div>
                             <div class="ltx-ext-site-url">${LtxUtil.escapeHtml(item.title || '(제목 없음)')}</div>
                         </div>
                     </div>
@@ -1994,11 +2052,11 @@ const LtxModal = (() => {
                         <div class="ltx-audit-sync-report-actions">
                             <label class="ltx-select-all-wrap">
                                 <input type="checkbox" class="ltx-sync-report-all-chk" />
-                                <span>수정 필요 항목 선택 (<strong class="ltx-sync-report-sel-cnt">0</strong>/${updatedDetails.length})</span>
+                                <span>데이터 수정, 보완이 완료된 항목 선택 (<strong class="ltx-sync-report-sel-cnt">0</strong>/${updatedDetails.length})</span>
                             </label>
                             <div style="display:flex;align-items:center;gap:6px;">
-                                <button type="button" class="ltx-mini-btn save ltx-sync-send-edit-btn" disabled title="체크한 항목을 '직접 편집' 탭으로 보내 나중에 수정할 수 있게 저장">직접 편집 탭에 담기</button>
-                                <button type="button" class="ltx-mini-btn ltx-sync-go-edit-btn" style="display:none;">직접 편집 탭 열기</button>
+                                <button type="button" class="ltx-mini-btn save ltx-sync-send-edit-btn" disabled title="체크한 항목을 '누락 수정' 탭으로 보내 나중에 수정할 수 있게 저장">누락 수정 탭에 담기</button>
+                                <button type="button" class="ltx-mini-btn ltx-sync-go-edit-btn" style="display:none;">누락 수정 탭 열기</button>
                             </div>
                         </div>
                         <div class="ltx-audit-sync-report">${updatedDetails.map(d => {
@@ -2064,7 +2122,7 @@ const LtxModal = (() => {
                                 if (it && LtxIDB.saveUserEditedItem(c, it, [])) added++;
                             }
                             if (goEditBtn) goEditBtn.style.display = 'inline-flex';
-                            deps.notifyFn?.(`${added}건을 '직접 편집' 탭에 저장했습니다.`);
+                            deps.notifyFn?.(`${added}건을 '누락 수정' 탭에 저장했습니다.`);
                             renderAudit();
                         });
                     }

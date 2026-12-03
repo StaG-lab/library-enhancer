@@ -55,13 +55,27 @@
 }
 
 @keyframes ltx-avdbs-pulse {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.65; }
+
+    0%,
+    100% {
+        opacity: 1;
+    }
+
+    50% {
+        opacity: 0.65;
+    }
 }
 
 @keyframes ltx-pulse-border {
-    0%, 100% { box-shadow: 0 0 0 0 rgba(255, 123, 123, 0.4); }
-    50% { box-shadow: 0 0 0 4px rgba(255, 123, 123, 0); }
+
+    0%,
+    100% {
+        box-shadow: 0 0 0 0 rgba(255, 123, 123, 0.4);
+    }
+
+    50% {
+        box-shadow: 0 0 0 4px rgba(255, 123, 123, 0);
+    }
 }
 
 /* 드롭다운 메뉴 */
@@ -1043,7 +1057,7 @@ article.card:focus-within .ltx-ext-menu-wrap,
     margin-top: 8px;
 }
 
-/* IndexedDB 누락 데이터 직접 편집 패널 */
+/* IndexedDB 누락 데이터 편집 완료 패널 */
 .ltx-audit-item-wrap {
     display: flex;
     flex-direction: column;
@@ -1326,18 +1340,22 @@ dialog.viewer[data-ltx-user-viewer="true"] p b {
 }
 
 @media (max-width: 720px) {
+
     .ltx-actor-row,
     .ltx-modal-add-bar {
         grid-template-columns: 1fr;
     }
+
     .ltx-batch-rep-bar,
     .ltx-modal-footer-pagination,
     .ltx-koen-mode-bar {
         flex-wrap: wrap;
     }
+
     .ltx-ext-form-row {
         flex-direction: column;
     }
+
     .ltx-ext-name-input {
         width: 100%;
     }

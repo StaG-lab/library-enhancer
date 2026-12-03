@@ -54,7 +54,7 @@ function mountHeaderControls() {
     const mainBtn = document.createElement('button');
     mainBtn.type = 'button';
     mainBtn.className = 'ltx-dataload-btn';
-    mainBtn.innerHTML = `<span class="ltx-dataload-label">데이터로드 0/0</span> ▾`;
+    mainBtn.innerHTML = `<span class="ltx-dataload-label">ltxlib Enhancer 0/0</span> ▾`;
 
     const queueBadge = document.createElement('span');
     queueBadge.className = 'ltx-avdbs-queue-badge';
@@ -76,7 +76,7 @@ function mountHeaderControls() {
     // 드롭다운 상단 타이틀 (다른 메뉴와 구분되는 강조 스타일)
     const titleEl = document.createElement('div');
     titleEl.className = 'ltx-dropdown-title';
-    titleEl.textContent = 'Jasna LTX Library Enhencer';
+    titleEl.textContent = 'Jasna LTX Library Enhancer';
     menu.appendChild(titleEl);
     addDivider();
     addMenuItem('자동 스크롤', () => {

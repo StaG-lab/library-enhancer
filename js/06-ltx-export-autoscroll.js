@@ -143,7 +143,7 @@ function updateMainButtonCounter(tempText) {
     const cachedSize = LtxIDB.items.size;
     const displayTotal = Math.max(cachedSize, latestTotal || 0);
     const cnt = `${cachedSize}/${displayTotal}`;
-    labelEl.textContent = tempText ? `${tempText} (${cnt})` : isAutoScrolling ? `스크롤 중… ${cnt}` : `데이터로드 ${cnt}`;
+    labelEl.textContent = tempText ? `${tempText} (${cnt})` : isAutoScrolling ? `스크롤 중… ${cnt}` : `ltxlib Enhancer ${cnt}`;
 }
 
 function flashStatus(msg, ms = 1800) {
