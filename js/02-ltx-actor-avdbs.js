@@ -560,6 +560,7 @@ const LtxActor = (() => {
 
     function openSelectiveBackupModal(notifyFn) {
         const extSites = LtxCard.getExtSites();
+        const userEditedPayload = LtxIDB.exportUserEditedPayload();
         LtxUI.openChecklistModal({
             title: '캐시 및 설정 선택 백업',
             description: '백업 파일(JSON)에 포함할 항목을 선택하세요.',
@@ -571,6 +572,7 @@ const LtxActor = (() => {
                 { id: 'extsites', label: '외부 검색 사이트', countText: `${extSites.length}개`, checked: true },
                 { id: 'counts', label: '배우별 작품 수', countText: `${actorCountsMap.size}명`, checked: true },
                 { id: 'want', label: '보고 싶음 목록 보조 데이터', countText: `${LtxCard.getMergedWantSet().size}편`, checked: true },
+                { id: 'userEdited', label: '직접 입력 데이터', countText: `${userEditedPayload.count}편`, checked: true },
                 { id: 'items', label: '모든 작품 데이터', sub: '(용량 큼)', countText: `${LtxIDB.items.size}편`, checked: false }
             ],
             onConfirm(sel) {
@@ -587,6 +589,7 @@ const LtxActor = (() => {
                 if (sel.has('extsites')) payload.extSites = extSites.slice(0, LtxCard.MAX_EXT_SITES);
                 if (sel.has('counts')) payload.actorCounts = Object.fromEntries(actorCountsMap.entries());
                 if (sel.has('want')) payload.wantCodes = Array.from(LtxCard.getMergedWantSet());
+                if (sel.has('userEdited')) payload.userEditedItems = userEditedPayload.items;
                 if (sel.has('items')) payload.items = Array.from(LtxIDB.items.values());
 
                 const dateStr = LtxUtil.formatKstDate();
@@ -600,13 +603,21 @@ const LtxActor = (() => {
     function openSelectiveRestoreModal(notifyFn) {
         LtxUtil.selectLocalFiles('.json,application/json', async (files) => {
             try {
-                const merged = { actors: {}, noData: new Set(), ignored: new Set(), sites: [], counts: {}, want: new Set(), items: new Map() };
+                const merged = { actors: {}, noData: new Set(), ignored: new Set(), sites: [], counts: {}, want: new Set(), userEdited: new Map(), items: new Map() };
                 for (const file of files) {
                     const parsed = JSON.parse(await file.text());
                     if (!parsed || typeof parsed !== 'object') continue;
+                    if (Array.isArray(parsed)) {
+                        parsed.forEach(it => {
+                            if (it && it.code && Array.isArray(it.editedFields)) {
+                                merged.userEdited.set(LtxUtil.normalizeCode(it.code), it);
+                            }
+                        });
+                        continue;
+                    }
                     const src = (parsed.actors && typeof parsed.actors === 'object') ? parsed.actors
                         : (parsed.actorName && typeof parsed.actorName === 'object') ? parsed.actorName
-                            : (!parsed.items && !parsed.extSites && !parsed.noDataActors ? parsed : {});
+                            : (!parsed.items && !parsed.extSites && !parsed.noDataActors && !parsed.userEditedItems ? parsed : {});
                     for (const [k, v] of Object.entries(src)) {
                         if (!v || typeof v !== 'object') continue;
                         const jName = String(v.jName || k || '').trim();
@@ -623,7 +634,14 @@ const LtxActor = (() => {
                     if (Array.isArray(parsed.extSites)) merged.sites.push(...parsed.extSites);
                     if (parsed.actorCounts && typeof parsed.actorCounts === 'object') Object.assign(merged.counts, parsed.actorCounts);
                     if (Array.isArray(parsed.wantCodes)) parsed.wantCodes.forEach(c => { if (c) merged.want.add(LtxUtil.normalizeCode(c)); });
-                    if (Array.isArray(parsed.items)) parsed.items.forEach(it => { if (it && it.code) merged.items.set(LtxUtil.normalizeCode(it.code), it); });
+                    if (Array.isArray(parsed.userEditedItems)) {
+                        parsed.userEditedItems.forEach(it => { if (it && it.code) merged.userEdited.set(LtxUtil.normalizeCode(it.code), it); });
+                    }
+                    if (parsed.type === 'ltx-user-edited-items-v1' && Array.isArray(parsed.items)) {
+                        parsed.items.forEach(it => { if (it && it.code) merged.userEdited.set(LtxUtil.normalizeCode(it.code), it); });
+                    } else if (Array.isArray(parsed.items)) {
+                        parsed.items.forEach(it => { if (it && it.code) merged.items.set(LtxUtil.normalizeCode(it.code), it); });
+                    }
                 }
 
                 const actorLen = Object.keys(merged.actors).length;
@@ -640,9 +658,10 @@ const LtxActor = (() => {
                         { id: 'extsites', label: '외부 검색 사이트(extLink)', countText: `${merged.sites.length}개`, checked: merged.sites.length > 0, disabled: merged.sites.length === 0 },
                         { id: 'counts', label: '배우별 작품 수 캐시', countText: `${countLen}명`, checked: countLen > 0, disabled: countLen === 0 },
                         { id: 'want', label: '보고 싶음 목록 (찜)', countText: `${merged.want.size}편`, checked: merged.want.size > 0, disabled: merged.want.size === 0 },
+                        { id: 'userEdited', label: '직접 입력 데이터', countText: `${merged.userEdited.size}편`, checked: merged.userEdited.size > 0, disabled: merged.userEdited.size === 0 },
                         { id: 'items', label: 'IndexedDB 누적 작품 카탈로그', countText: `${merged.items.size}편`, checked: merged.items.size > 0, disabled: merged.items.size === 0 }
                     ],
-                    onConfirm(sel) {
+                    async onConfirm(sel) {
                         if (sel.has('actors')) {
                             for (const [j, v] of Object.entries(merged.actors)) {
                                 actorCache.set(j, { ...actorCache.get(j), ...v, updatedAt: Date.now() });
@@ -671,6 +690,15 @@ const LtxActor = (() => {
                                 LtxIDB.items.set(code, m);
                                 LtxIDB.queueUpsert(m);
                             }
+                        }
+                        if (sel.has('userEdited')) {
+                            await LtxIDB.importUserEditedItems(Array.from(merged.userEdited.values()));
+                            if (typeof LtxCard !== 'undefined') {
+                                LtxCard.refreshUserPatchedCards?.();
+                                LtxCard.injectAliasActorCards?.(typeof LtxModal !== 'undefined' ? LtxModal.openListPickerModal : undefined, notifyFn);
+                                LtxCard.syncActorPanelUserActors?.();
+                            }
+                            if (typeof updateMainButtonCounter === 'function') updateMainButtonCounter();
                         }
                         refreshAllDomActorSpans();
                         refreshAllTagNames();

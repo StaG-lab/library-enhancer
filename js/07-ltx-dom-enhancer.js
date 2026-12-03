@@ -1,6 +1,25 @@
 /* ==========================================================================
  * MODULE 7: 헤더 컨트롤 마운트, 검색창 한/EN 버튼 및 DOM 감시자
  * ========================================================================== */
+const GM_BACKUP_MENU_ACTIONS = {
+    'JSON 다운로드': () => { exportCurrentJson(); flashStatus('JSON 완료', 1200); },
+    'CSV 다운로드': () => { exportCurrentCsv(); flashStatus('CSV 완료', 1200); },
+    'JSON 파일 병합': () => handleMergeJsonFiles(),
+    'CSV 파일 병합': () => handleMergeCsvFiles(),
+    '캐시·설정 백업': () => LtxActor.openSelectiveBackupModal(flashStatus),
+    '캐시·설정 복원': () => LtxActor.openSelectiveRestoreModal(flashStatus),
+    '로컬저장소 초기화': () => LtxActor.openSelectiveResetModal(flashStatus)
+};
+
+let gmMenuRegistered = false;
+function registerGmMenuCommands() {
+    if (gmMenuRegistered || typeof GM_registerMenuCommand !== 'function') return;
+    gmMenuRegistered = true;
+    for (const [label, handler] of Object.entries(GM_BACKUP_MENU_ACTIONS)) {
+        GM_registerMenuCommand(label, handler);
+    }
+}
+
 function enhanceSearchInputs() {
     document.querySelectorAll('.side .head input[type="search"], .search-wrap input[type="search"]').forEach(input => {
         if (input.dataset.ltxKoenEnhanced === 'true' || !input.parentElement) return;
@@ -67,20 +86,20 @@ function mountHeaderControls() {
         location.href = 'https://ltxlib.dpdns.org/';
     }, 'ltx-menu-autoscroll-label');
     addDivider();
-    addMenuItem('JSON 다운로드', () => { exportCurrentJson(); flashStatus('JSON 완료', 1200); });
-    addMenuItem('CSV 다운로드', () => { exportCurrentCsv(); flashStatus('CSV 완료', 1200); });
-    addDivider();
-    addMenuItem('JSON 파일 병합', handleMergeJsonFiles);
-    addMenuItem('CSV 파일 병합', handleMergeCsvFiles);
-    addDivider();
     addMenuItem(`외부 사이트 관리 (${LtxCard.getExtSites().length}/${LtxCard.MAX_EXT_SITES})`, LtxModal.openExtSitesManagerModal, 'ltx-ext-sites-count');
     addMenuItem(`누락 데이터 정리 (${LtxIDB.getMissingDataCount()})`, LtxModal.openIdbAuditModal, 'ltx-idb-missing-count');
     addMenuItem(`배우 이름 정리 (${LtxActor.actorCache.size})`, () => LtxModal.openActorManagerModal('cached'), 'ltx-actor-manage-label');
     addDivider();
-    addMenuItem('캐시·설정 백업', () => LtxActor.openSelectiveBackupModal(flashStatus));
-    addMenuItem('캐시·설정 복원', () => LtxActor.openSelectiveRestoreModal(flashStatus));
+    addMenuItem('JSON 다운로드', GM_BACKUP_MENU_ACTIONS['JSON 다운로드']);
+    addMenuItem('CSV 다운로드', GM_BACKUP_MENU_ACTIONS['CSV 다운로드']);
     addDivider();
-    addMenuItem('로컬저장소 초기화', () => LtxActor.openSelectiveResetModal(flashStatus), '', '#f87171');
+    addMenuItem('JSON 파일 병합', GM_BACKUP_MENU_ACTIONS['JSON 파일 병합']);
+    addMenuItem('CSV 파일 병합', GM_BACKUP_MENU_ACTIONS['CSV 파일 병합']);
+    addDivider();
+    addMenuItem('캐시·설정 백업', GM_BACKUP_MENU_ACTIONS['캐시·설정 백업']);
+    addMenuItem('캐시·설정 복원', GM_BACKUP_MENU_ACTIONS['캐시·설정 복원']);
+    addDivider();
+    addMenuItem('로컬저장소 초기화', GM_BACKUP_MENU_ACTIONS['로컬저장소 초기화'], '', '#f87171');
 
     mainBtn.addEventListener('click', (e) => {
         e.stopPropagation();

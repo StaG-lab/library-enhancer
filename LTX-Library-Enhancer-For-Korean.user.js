@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LTX Library Enhancer For Korean Users
 // @namespace    http://tampermonkey.net/
-// @version      1.1.30
+// @version      1.1.31
 // @description  배우 한글/영문/초성 검색, 다중 명의(대표 이름) 통합 검색, JSON/CSV 내보내기, 외부 검색 사이트(extLink) 기능
 // @author       StaGV
 // @match        https://ltxlib.dpdns.org/*
@@ -18,24 +18,25 @@
 // @grant        GM_deleteValue
 // @grant        GM_addValueChangeListener
 // @grant        GM_removeValueChangeListener
+// @grant        GM_registerMenuCommand
 // @grant        unsafeWindow
 // @updateURL    https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/LTX-Library-Enhancer-For-Korean.user.js
 // @downloadURL  https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/LTX-Library-Enhancer-For-Korean.user.js
-// @resource     LTX_CSS https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/css/ltx-enhancer.css?v=1.1.30
-// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/01-ltx-utils-storage.js?v=1.1.30
-// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/02-ltx-actor-avdbs.js?v=1.1.30
-// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/03-ltx-card-dom.js?v=1.1.30
-// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/04-ltx-modals.js?v=1.1.30
-// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/05-ltx-api-hook.js?v=1.1.30
-// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/06-ltx-export-autoscroll.js?v=1.1.30
-// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/07-ltx-dom-enhancer.js?v=1.1.30
-// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/08-ltx-debug.js?v=1.1.30
+// @resource     LTX_CSS https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/css/ltx-enhancer.css?v=1.1.31
+// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/01-ltx-utils-storage.js?v=1.1.31
+// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/02-ltx-actor-avdbs.js?v=1.1.31
+// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/03-ltx-card-dom.js?v=1.1.31
+// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/04-ltx-modals.js?v=1.1.31
+// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/05-ltx-api-hook.js?v=1.1.31
+// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/06-ltx-export-autoscroll.js?v=1.1.31
+// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/07-ltx-dom-enhancer.js?v=1.1.31
+// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/08-ltx-debug.js?v=1.1.31
 // @run-at       document-start
 // ==/UserScript==
 /* global DecompressionStream, LtxUtil, LtxUI, LtxActor, LtxCard, LtxIDB, LtxModal,
            PREFIX, baseMetadata, latestTotal, mergeResponseData, IS_BG_SYNC_FRAME,
            parseCsvToRows, flashStatus, updateMainButtonCounter, isAutoScrolling,
-           PENDING_AUTOSCROLL_KEY, toggleAutoScroll, runEnhancements, LtxDebug */
+           PENDING_AUTOSCROLL_KEY, toggleAutoScroll, runEnhancements, registerGmMenuCommands, LtxDebug */
 (function () {
     'use strict';
 
@@ -63,6 +64,7 @@
             updateMainBtnFn: updateMainButtonCounter
         });
 
+        registerGmMenuCommands();
         runEnhancements();
 
         if (sessionStorage.getItem(PENDING_AUTOSCROLL_KEY) === '1' && location.pathname === '/' && !location.search) {
