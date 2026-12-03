@@ -1172,6 +1172,7 @@ const LtxModal = (() => {
         let isBatchSyncing = false;
         let batchSyncAborted = false;
         let syncingSingleCode = null;
+        let bgSyncFrame = null;
         let bgSyncWin = null;
         let bgSyncWinLoaded = false;
 
@@ -1233,7 +1234,16 @@ const LtxModal = (() => {
         bodyEl.addEventListener('scroll', hideCoverZoom, { passive: true });
         syncStatusEl.addEventListener('scroll', hideCoverZoom, { passive: true });
 
+        function isBgSyncWinAlive() {
+            if (bgSyncFrame) return Boolean(bgSyncFrame.isConnected && bgSyncWin && !bgSyncWin.closed);
+            return Boolean(bgSyncWin && !bgSyncWin.closed);
+        }
+
         function destroyBgSyncWindow() {
+            if (bgSyncFrame) {
+                try { bgSyncFrame.remove(); } catch (_) { }
+                bgSyncFrame = null;
+            }
             if (bgSyncWin && !bgSyncWin.closed) {
                 try { bgSyncWin.close(); } catch (_) { }
             }
@@ -1241,17 +1251,43 @@ const LtxModal = (() => {
             bgSyncWinLoaded = false;
         }
 
-        function openBgSyncWindow(initialCode) {
-            const targetUrl = `https://ltxlib.dpdns.org/?q=${encodeURIComponent(initialCode)}`;
-            if (bgSyncWin && !bgSyncWin.closed) {
-                return bgSyncWin;
-            }
-            bgSyncWinLoaded = false;
+        function openBgSyncPopup(targetUrl) {
+            destroyBgSyncWindow();
             bgSyncWin = window.open(
                 targetUrl,
                 'ltx_bg_sync_win',
                 'popup=yes,width=360,height=220,left=9999,top=9999,resizable=yes,scrollbars=yes'
             );
+            return bgSyncWin;
+        }
+
+        function openBgSyncWindow(initialCode) {
+            const targetUrl = `https://ltxlib.dpdns.org/?q=${encodeURIComponent(initialCode)}`;
+            if (isBgSyncWinAlive()) {
+                return bgSyncWin;
+            }
+            destroyBgSyncWindow();
+            bgSyncWinLoaded = false;
+            const frame = document.createElement('iframe');
+            frame.name = 'ltx_bg_sync_frame';
+            frame.setAttribute('aria-hidden', 'true');
+            frame.tabIndex = -1;
+            frame.style.cssText = 'position:fixed;width:360px;height:220px;left:-9999px;top:-9999px;opacity:0;pointer-events:none;border:0;z-index:-1;';
+            frame.addEventListener('load', () => {
+                if (bgSyncFrame !== frame) return;
+                let blocked = false;
+                try {
+                    if (!frame.contentDocument || frame.contentWindow?.location?.origin !== location.origin) blocked = true;
+                } catch (_) {
+                    blocked = true;
+                }
+                // X-Frame-Options/CSP로 iframe 로드가 차단된 경우에만 기존 팝업 창으로 폴백
+                if (blocked) openBgSyncPopup(frame.src || targetUrl);
+            });
+            frame.src = targetUrl;
+            document.body.appendChild(frame);
+            bgSyncFrame = frame;
+            bgSyncWin = frame.contentWindow;
             return bgSyncWin;
         }
 
@@ -1287,7 +1323,7 @@ const LtxModal = (() => {
         function fetchServerItemViaBgWindow(code) {
             return new Promise((resolve) => {
                 const win = bgSyncWin;
-                if (!win || win.closed) {
+                if (!isBgSyncWinAlive()) {
                     resolve({ ok: false, blocked: true, item: null });
                     return;
                 }
@@ -1352,7 +1388,7 @@ const LtxModal = (() => {
                 if (ch) ch.onmessage = (e) => handleSyncPayload(e.data);
 
                 closedPollId = setInterval(() => {
-                    if (!bgSyncWin || bgSyncWin.closed) {
+                    if (!isBgSyncWinAlive()) {
                         finish({ ok: false, closed: true, item: null });
                     }
                 }, 300);
@@ -1374,7 +1410,7 @@ const LtxModal = (() => {
                         win.location.href = targetUrl;
                     } else {
                         fallbackTimerId = setTimeout(() => {
-                            if (!settled && bgSyncWin && !bgSyncWin.closed) {
+                            if (!settled && isBgSyncWinAlive()) {
                                 try { bgSyncWin.location.href = targetUrl; } catch (_) { }
                             }
                         }, 3000);
@@ -1930,7 +1966,7 @@ const LtxModal = (() => {
                     done++;
 
                     if (idx < targets.length - 1 && !batchSyncAborted && document.body.contains(modal)) {
-                        const delayMs = 1000 + Math.floor(Math.random() * 1001);
+                        const delayMs = 1000 + Math.floor(Math.random() * 501);
                         const nextPct = Math.round((done / targets.length) * 100);
                         setSyncStatusHtml(`
                             <div class="ltx-audit-sync-row">
