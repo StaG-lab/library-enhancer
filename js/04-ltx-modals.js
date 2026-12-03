@@ -1145,6 +1145,7 @@ const LtxModal = (() => {
             innerHtml: `
                 <div class="ltx-modal-tabs" id="idb-audit-tabs">
                     <button type="button" class="ltx-modal-tab active" data-filter="all_missing">전체 누락</button>
+                    <button type="button" class="ltx-modal-tab" data-filter="no_title">title 누락</button>
                     <button type="button" class="ltx-modal-tab" data-filter="no_link">link 누락</button>
                     <button type="button" class="ltx-modal-tab" data-filter="no_actors">actors 누락</button>
                     <button type="button" class="ltx-modal-tab" data-filter="no_cover">cover 누락</button>
@@ -1799,25 +1800,28 @@ const LtxModal = (() => {
         function renderAudit() {
             const userEditedMap = LtxIDB.getUserEditedMap();
             const userEditedCount = Object.keys(userEditedMap).length;
-            const stats = { no_link: [], no_actors: [], no_cover: [], all_missing: [], user_edited: [] };
+            const stats = { no_title: [], no_link: [], no_actors: [], no_cover: [], all_missing: [], user_edited: [] };
 
             for (const item of LtxIDB.items.values()) {
                 if (!item?.code) continue;
+                const mt = !item.title || !String(item.title).trim();
                 const ml = !item.link || !String(item.link).trim();
                 const ma = !Array.isArray(item.actors) || item.actors.length === 0;
                 const mc = !item.cover || !String(item.cover).trim();
                 const isUserEdited = Boolean(userEditedMap[item.code]);
+                if (mt) stats.no_title.push(item);
                 if (ml) stats.no_link.push(item);
                 if (ma) stats.no_actors.push(item);
                 if (mc) stats.no_cover.push(item);
-                if (ml || ma || mc) stats.all_missing.push({ item, ml, ma, mc, isUserEdited });
-                if (isUserEdited) stats.user_edited.push({ item, ml, ma, mc, isUserEdited });
+                if (mt || ml || ma || mc) stats.all_missing.push({ item, mt, ml, ma, mc, isUserEdited });
+                if (isUserEdited) stats.user_edited.push({ item, mt, ml, ma, mc, isUserEdited });
             }
 
             modal.querySelector('#idb-total-badge').textContent = `(총 ${LtxIDB.items.size}편)`;
             userCntEl.textContent = String(userEditedCount);
             const tabLabels = {
                 all_missing: '전체 누락',
+                no_title: 'title 누락',
                 no_link: 'link 누락',
                 no_actors: 'actors 누락',
                 no_cover: 'cover 누락',
@@ -1848,6 +1852,7 @@ const LtxModal = (() => {
             };
 
             let pool = filterType === 'user_edited' ? stats.user_edited : stats.all_missing;
+            if (filterType === 'no_title') pool = pool.filter(x => x.mt);
             if (filterType === 'no_link') pool = pool.filter(x => x.ml);
             if (filterType === 'no_actors') pool = pool.filter(x => x.ma);
             if (filterType === 'no_cover') pool = pool.filter(x => x.mc);
@@ -1861,8 +1866,8 @@ const LtxModal = (() => {
             bodyEl.innerHTML = pool.length ? '' : `<div class="ltx-modal-empty">${filterType === 'user_edited' ? '누락이 보완된 작품이 없습니다.' : '누락된 작품이 없습니다.'}</div>`;
 
             const frag = document.createDocumentFragment();
-            for (const { item, ml, ma, mc, isUserEdited } of pool.slice(0, 100)) {
-                const tags = [ml && 'link 없음', ma && 'actors 없음', mc && 'cover 없음'].filter(Boolean);
+            for (const { item, mt, ml, ma, mc, isUserEdited } of pool.slice(0, 100)) {
+                const tags = [mt && 'title 없음', ml && 'link 없음', ma && 'actors 없음', mc && 'cover 없음'].filter(Boolean);
                 const dateLabel = formatAuditDate(item);
                 const wrap = document.createElement('div');
                 wrap.className = 'ltx-audit-item-wrap';
@@ -1873,7 +1878,7 @@ const LtxModal = (() => {
                     <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;">
                         <input type="checkbox" class="ltx-row-select-chk" ${selectedCodes.has(item.code) ? 'checked' : ''} />
                         <div class="ltx-ext-site-info">
-                            <div class="ltx-ext-site-title">${LtxUtil.escapeHtml(item.code)} ${tags.length ? `<span style="color:#fbbf24;font-size:0.75rem;">[${tags.join(' · ')}]</span>` : `<span style="color:#4cd498;font-size:0.75rem;">[누락 없음]</span>`} ${isUserEdited ? `<span class="ltx-audit-edited-badge">누락 수정</span>` : ''} <span style="color:#94a3b8;font-size:0.72rem;font-weight:400;margin-left:4px;">${LtxUtil.escapeHtml(dateLabel)}</span></div>
+                            <div class="ltx-ext-site-title">${LtxUtil.escapeHtml(item.code)} ${tags.length ? `<span style="color:#fbbf24;font-size:0.75rem;">[${tags.join(' · ')}]</span>` : `<span class="ltx-audit-edited-badge">보완 완료</span>`} <span style="color:#94a3b8;font-size:0.72rem;font-weight:400;margin-left:4px;">${LtxUtil.escapeHtml(dateLabel)}</span></div>
                             <div class="ltx-ext-site-url">${LtxUtil.escapeHtml(item.title || '(제목 없음)')}</div>
                         </div>
                     </div>
@@ -2071,8 +2076,7 @@ const LtxModal = (() => {
                                 ${coverHtml}
                                 <span class="ltx-audit-sync-report-code">${LtxUtil.escapeHtml(d.code)}</span>
                                 <span class="ltx-audit-sync-report-fields">${d.changedFields.map(f => `<span class="ltx-audit-sync-field-tag">${LtxUtil.escapeHtml(f)}</span>`).join('')}</span>
-                                <span class="ltx-audit-sync-report-title">${LtxUtil.escapeHtml(d.title || '(제목 없음)')}</span>
-                                <button type="button" class="ltx-mini-btn ltx-sync-row-edit-btn" data-code="${LtxUtil.escapeHtml(d.code)}">편집</button>
+                                <button type="button" class="ltx-mini-btn ltx-sync-row-edit-btn" data-code="${LtxUtil.escapeHtml(d.code)}">수정 완료</button>
                             </div>`;
                         }).join('')}</div>`
                         : `<div class="ltx-audit-sync-report-empty">새로 갱신된 항목이 없습니다.</div>`;
