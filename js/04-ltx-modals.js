@@ -524,7 +524,7 @@ const LtxModal = (() => {
                         <input type="text" class="ltx-ext-url-input" placeholder="코드검색주소 (예: https://example.com/search?q={code})" />
                         <button type="button" class="ltx-modal-action-btn primary ltx-ext-submit-btn">추가</button>
                     </div>
-                    <div class="ltx-ext-form-help">※ 최대 <strong>18개</strong>까지 등록 가능. URI에 검색 키워드가 들어갈 곳에 {code} 삽입.</div>
+                    <div class="ltx-ext-form-help">※ 최대 <strong>20개</strong>까지 등록 가능. URI에 검색 키워드가 들어갈 곳에 {code} 삽입.</div>
                     <div class="ltx-ext-order-bar">
                         <span class="ltx-ext-order-label">순서변경</span>
                         <button type="button" class="ltx-mini-btn order-up" disabled>▲ 위로</button>
@@ -574,7 +574,9 @@ const LtxModal = (() => {
                         if (i > 0) { result[result.length - 1] = block[0]; result.push(...block.slice(1), sites[i - 1]); }
                         else { result.push(...block); }
                     } else {
-                        result.push(...block);
+                        // dir === 'down': 블록 바로 아래 항목과 교환
+                        if (j < sites.length) { result.push(sites[j], ...block); }
+                        else { result.push(...block); }
                     }
                     i = j;
                 } else {
@@ -1929,10 +1931,10 @@ const LtxModal = (() => {
                     if (isUserEdited) stats.user_edited.push(entry);
                     continue;
                 }
-                if (mt) stats.no_title.push(item);
-                if (ml) stats.no_link.push(item);
-                if (ma) stats.no_actors.push(item);
-                if (mc) stats.no_cover.push(item);
+                if (mt) stats.no_title.push(entry);
+                if (ml) stats.no_link.push(entry);
+                if (ma) stats.no_actors.push(entry);
+                if (mc) stats.no_cover.push(entry);
                 if (mt || ml || ma || mc) stats.all_missing.push(entry);
                 if (isUserEdited) stats.user_edited.push(entry);
             }
@@ -1972,11 +1974,7 @@ const LtxModal = (() => {
                 return '날짜 없음';
             };
 
-            let pool = filterType === 'user_edited' ? stats.user_edited : (filterType === 'held' ? stats.held : stats.all_missing);
-            if (filterType === 'no_title') pool = pool.filter(x => x.mt);
-            if (filterType === 'no_link') pool = pool.filter(x => x.ml);
-            if (filterType === 'no_actors') pool = pool.filter(x => x.ma);
-            if (filterType === 'no_cover') pool = pool.filter(x => x.mc);
+            let pool = stats[filterType] || stats.all_missing;
             if (query) {
                 const q = query.toLowerCase();
                 pool = pool.filter(x => String(x.item.code).toLowerCase().includes(q) || String(x.item.title || '').toLowerCase().includes(q));
