@@ -525,6 +525,11 @@ const LtxModal = (() => {
                         <button type="button" class="ltx-modal-action-btn primary ltx-ext-submit-btn">추가</button>
                     </div>
                     <div class="ltx-ext-form-help">※ 최대 <strong>18개</strong>까지 등록 가능. URI에 검색 키워드가 들어갈 곳에 {code} 삽입.</div>
+                    <div class="ltx-ext-order-bar">
+                        <span class="ltx-ext-order-label">순서변경</span>
+                        <button type="button" class="ltx-mini-btn order-up" disabled>▲ 위로</button>
+                        <button type="button" class="ltx-mini-btn order-down" disabled>▼ 아래로</button>
+                    </div>
                 </div>
                 <div class="ltx-modal-body"></div>
             `
@@ -534,8 +539,64 @@ const LtxModal = (() => {
         const urlInput = modal.querySelector('.ltx-ext-url-input');
         const submitBtn = modal.querySelector('.ltx-ext-submit-btn');
         const bodyEl = modal.querySelector('.ltx-modal-body');
+        const orderUpBtn = modal.querySelector('.order-up');
+        const orderDownBtn = modal.querySelector('.order-down');
+        const orderSelectedIds = new Set();
 
         function resetForm() { nameInput.value = ''; urlInput.value = ''; submitBtn.textContent = '추가'; }
+
+        // 체크박스 선택 상태에 따라 위/아래 버튼 활성화
+        function updateOrderBtns() {
+            const enabled = orderSelectedIds.size > 0;
+            orderUpBtn.disabled = !enabled;
+            orderDownBtn.disabled = !enabled;
+        }
+
+        // 체크된 항목들을 한꺼번에 위/아래로 한 칸 이동
+        function moveSelected(dir) {
+            const sites = LtxCard.getExtSites();
+            const selected = new Set(orderSelectedIds);
+            // 이동 가능 여부: dir='up'이면 첫 항목이 선택되지 않았을 때, 'down'이면 마지막 항목이 선택되지 않았을 때
+            const canMove = dir === 'up'
+                ? !selected.has(sites[0]?.id)
+                : !selected.has(sites[sites.length - 1]?.id);
+            if (!selected.size || !canMove) return;
+            const result = [];
+            let i = 0;
+            while (i < sites.length) {
+                if (selected.has(sites[i].id)) {
+                    // 연속된 선택 블록 수집
+                    let j = i;
+                    while (j < sites.length && selected.has(sites[j].id)) j++;
+                    const block = sites.slice(i, j);
+                    if (dir === 'up') {
+                        // 블록 바로 위 항목과 교환
+                        if (i > 0) { result[result.length - 1] = block[0]; result.push(...block.slice(1), sites[i - 1]); }
+                        else { result.push(...block); }
+                    } else {
+                        result.push(...block);
+                    }
+                    i = j;
+                } else {
+                    if (dir === 'down' && i + 1 < sites.length && selected.has(sites[i + 1].id)) {
+                        // 다음이 선택 블록이면 아래 이동 시 블록을 뒤로 밀기 위해 현재 항목을 블록 뒤로
+                        let j = i + 1;
+                        while (j < sites.length && selected.has(sites[j].id)) j++;
+                        const block = sites.slice(i + 1, j);
+                        result.push(...block, sites[i]);
+                        i = j;
+                    } else {
+                        result.push(sites[i]);
+                        i++;
+                    }
+                }
+            }
+            LtxCard.setExtSites(result);
+            renderSites();
+        }
+
+        orderUpBtn.addEventListener('click', () => moveSelected('up'));
+        orderDownBtn.addEventListener('click', () => moveSelected('down'));
 
         submitBtn.addEventListener('click', () => {
             const name = nameInput.value.trim(), urlTemplate = urlInput.value.trim();
@@ -558,18 +619,21 @@ const LtxModal = (() => {
                 row.innerHTML = `
                     <div class="ltx-ext-site-info"><div class="ltx-ext-site-title">${idx + 1}. ${LtxUtil.escapeHtml(site.name)}</div><div class="ltx-ext-site-url">${LtxUtil.escapeHtml(site.urlTemplate)}</div></div>
                     <div class="ltx-row-actions">
-                        <button type="button" class="ltx-mini-btn up" ${idx === 0 ? 'disabled' : ''}>▲</button>
-                        <button type="button" class="ltx-mini-btn down" ${idx === sites.length - 1 ? 'disabled' : ''}>▼</button>
+                        <input type="checkbox" class="ltx-row-order-chk" data-site-id="${LtxUtil.escapeHtml(site.id)}" ${orderSelectedIds.has(site.id) ? 'checked' : ''} />
                         <button type="button" class="ltx-mini-btn edit">수정</button>
                         <button type="button" class="ltx-mini-btn danger">삭제</button>
                     </div>
                 `;
-                row.querySelector('.up').addEventListener('click', () => { [sites[idx - 1], sites[idx]] = [sites[idx], sites[idx - 1]]; LtxCard.setExtSites(sites); renderSites(); });
-                row.querySelector('.down').addEventListener('click', () => { [sites[idx + 1], sites[idx]] = [sites[idx], sites[idx + 1]]; LtxCard.setExtSites(sites); renderSites(); });
                 row.querySelector('.edit').addEventListener('click', () => openExtSiteEditModal(site, () => openExtSitesManagerModal()));
-                row.querySelector('.danger').addEventListener('click', () => { LtxCard.setExtSites(sites.filter(s => s.id !== site.id)); renderSites(); });
+                row.querySelector('.danger').addEventListener('click', () => { LtxCard.setExtSites(sites.filter(s => s.id !== site.id)); orderSelectedIds.delete(site.id); renderSites(); });
+                row.querySelector('.ltx-row-order-chk').addEventListener('change', (e) => {
+                    if (e.target.checked) orderSelectedIds.add(site.id);
+                    else orderSelectedIds.delete(site.id);
+                    updateOrderBtns();
+                });
                 bodyEl.appendChild(row);
             });
+            updateOrderBtns();
         }
         renderSites();
     }
@@ -926,6 +990,9 @@ const LtxModal = (() => {
         let obs = null;
         let pollTimer = null;
         let settleTimer = null;
+        // 사이트별 스크랩 딜레이(초): 팝업 로딩 완료 후 이만큼 기다렸다가 추출 시작
+        const delayMs = Math.max(0, Math.min(600, Number(job.delaySec) || 0)) * 1000;
+        const watchTtlMs = POPUP_SCRAPE_TTL_MS + delayMs;
 
         const cleanup = () => {
             if (obs) { obs.disconnect(); obs = null; }
@@ -965,7 +1032,7 @@ const LtxModal = (() => {
             }
         };
 
-        const startWatching = () => {
+        const startWatchingNow = () => {
             tryExtract();
             if (done) return;
             if (document.body) {
@@ -973,7 +1040,13 @@ const LtxModal = (() => {
                 obs.observe(document.body, { childList: true, subtree: true });
             }
             pollTimer = setInterval(tryExtract, 300);
-            setTimeout(() => { if (!done) { done = true; cleanup(); } }, POPUP_SCRAPE_TTL_MS);
+            setTimeout(() => { if (!done) { done = true; cleanup(); } }, watchTtlMs);
+        };
+
+        // 딜레이 지정 시 로딩 완료 후 delayMs만큼 대기 (지연 렌더링/JS 콘텐츠 대응)
+        const startWatching = () => {
+            if (delayMs > 0) setTimeout(startWatchingNow, delayMs);
+            else startWatchingNow();
         };
 
         if (document.readyState === 'complete') startWatching();
@@ -1073,6 +1146,7 @@ const LtxModal = (() => {
     // 스크랩 후 패널 자동 입력 (1차 백그라운드 요청 -> 차단/빈결과 시 팝업 DOM 브리지 폴백)
     async function scrapeAndFill(site, searchTerm, panel) {
         if (!site.selectors || !Object.keys(site.selectors).length) return;
+        const delayMs = Math.max(0, Math.min(600, Number(site.delaySec) || 0)) * 1000;
         const targetUrl = LtxCard.buildSearchUrl(site.urlTemplate, searchTerm);
         const statusEl = panel.closest('.ltx-modal-box')?.querySelector('.ltx-audit-sync-status');
         const setStatus = (text, isError = false) => {
@@ -1088,40 +1162,46 @@ const LtxModal = (() => {
             siteName: site.name,
             targetUrl,
             selectors: site.selectors,
+            delaySec: site.delaySec || 0,
             createdAt: Date.now()
         });
-        const popupWaiter = waitForPopupScrapeResult(jobId, 120000);
+        const popupWaiter = waitForPopupScrapeResult(jobId, 120000 + delayMs);
 
-        setStatus('스크랩 중…');
-        let bgBlockedOrEmpty = false;
-        try {
-            const { html, finalUrl, isChallenge } = await fetchHtmlFollowingRedirects(targetUrl);
-            if (isChallenge) {
-                bgBlockedOrEmpty = true;
-            } else {
-                const doc = new DOMParser().parseFromString(html, 'text/html');
-                const extracted = extractBySelectors(doc, site.selectors, finalUrl);
-                if (Object.keys(extracted).length > 0) {
-                    popupWaiter.cancel();
-                    gmDelKey(POPUP_SCRAPE_JOB_KEY);
-                    fillExtractedToPanel(extracted, panel);
-                    setStatus('완료 ✓');
-                    return;
+        setStatus(delayMs > 0 ? `스크랩 중… (팝업 로딩 후 ${Math.round(delayMs / 1000)}초 대기)` : '스크랩 중…');
+        // 딜레이 지정 시 백그라운드 즉시 요청을 건너뛰고 팝업 로딩 + 대기 경로만 사용
+        let bgBlockedOrEmpty = delayMs > 0;
+        if (!bgBlockedOrEmpty) {
+            try {
+                const { html, finalUrl, isChallenge } = await fetchHtmlFollowingRedirects(targetUrl);
+                if (isChallenge) {
+                    bgBlockedOrEmpty = true;
+                } else {
+                    const doc = new DOMParser().parseFromString(html, 'text/html');
+                    const extracted = extractBySelectors(doc, site.selectors, finalUrl);
+                    if (Object.keys(extracted).length > 0) {
+                        popupWaiter.cancel();
+                        gmDelKey(POPUP_SCRAPE_JOB_KEY);
+                        fillExtractedToPanel(extracted, panel);
+                        setStatus('완료 ✓');
+                        return;
+                    }
+                    bgBlockedOrEmpty = true;
                 }
+            } catch (err) {
                 bgBlockedOrEmpty = true;
-            }
-        } catch (err) {
-            bgBlockedOrEmpty = true;
-            if (err?.blocked) {
-                const host = err.host || '대상 사이트';
-                console.warn(`[LTX] GM 요청 권한 차단(${host}), 팝업 브리지 대기 전환`);
-            } else {
-                console.warn('[LTX] 백그라운드 스크랩 실패, 팝업 브리지 대기 전환:', err);
+                if (err?.blocked) {
+                    const host = err.host || '대상 사이트';
+                    console.warn(`[LTX] GM 요청 권한 차단(${host}), 팝업 브리지 대기 전환`);
+                } else {
+                    console.warn('[LTX] 백그라운드 스크랩 실패, 팝업 브리지 대기 전환:', err);
+                }
             }
         }
 
         if (bgBlockedOrEmpty) {
-            setStatus('팝업 창에서 로딩/인증 대기 중…');
+            setStatus(delayMs > 0
+                ? `팝업 로딩 후 ${Math.round(delayMs / 1000)}초 대기 중…`
+                : '팝업 창에서 로딩/인증 대기 중…');
             const popupRes = await popupWaiter.promise;
             if (popupRes && popupRes.extracted && Object.keys(popupRes.extracted).length > 0) {
                 fillExtractedToPanel(popupRes.extracted, panel);
@@ -1150,12 +1230,16 @@ const LtxModal = (() => {
                     <button type="button" class="ltx-modal-tab" data-filter="no_actors">actors 누락</button>
                     <button type="button" class="ltx-modal-tab" data-filter="no_cover">cover 누락</button>
                     <button type="button" class="ltx-modal-tab" data-filter="user_edited">누락 수정</button>
+                    <button type="button" class="ltx-modal-tab" data-filter="held">수정 보류</button>
                 </div>
                 <div class="ltx-modal-toolbar">
                     <input type="text" class="ltx-modal-search" id="idb-audit-search" placeholder="품번(code) 또는 제목 검색…" />
                     <button type="button" class="ltx-modal-action-btn primary" id="idb-sync-all" title="현재 필터의 누락 작품들을 서버(?q=품번)에서 백그라운드로 조회해 갱신된 데이터를 업데이트">누락 일괄 업데이트</button>
+                    <!--
                     <button type="button" class="ltx-modal-action-btn" id="idb-user-backup" title="사용자가 직접 입력하여 누락 수정한 데이터만 JSON으로 백업">누락 수정 백업 (<span id="idb-user-cnt">0</span>)</button>
                     <button type="button" class="ltx-modal-action-btn" id="idb-user-restore" title="백업한 누락 수정 데이터(JSON) 복원">누락 수정 복원</button>
+                    -->
+                    <button type="button" class="ltx-modal-action-btn warning" id="idb-hold-sel" title="선택한 작품을 '수정 보류' 탭으로 옮깁니다. 보류된 작품은 누락 필터 탭에 나타나지 않습니다">선택 보류 (<span id="idb-hold-sel-cnt">0</span>)</button>
                     <button type="button" class="ltx-modal-action-btn warning" id="idb-del-sel">선택 삭제 (<span id="idb-sel-cnt">0</span>)</button>
                     <button type="button" class="ltx-modal-action-btn danger" id="idb-del-all" style="color:#f87171;">현재 필터 전체 삭제</button>
                 </div>
@@ -1166,6 +1250,7 @@ const LtxModal = (() => {
 
         const bodyEl = modal.querySelector('#idb-audit-body');
         const selCntEl = modal.querySelector('#idb-sel-cnt');
+        const holdSelCntEl = modal.querySelector('#idb-hold-sel-cnt');
         const userCntEl = modal.querySelector('#idb-user-cnt');
         const syncAllBtn = modal.querySelector('#idb-sync-all');
         const syncStatusEl = modal.querySelector('#idb-sync-status');
@@ -1545,7 +1630,12 @@ const LtxModal = (() => {
             const popupBtnsHtml = extSites.length
                 ? extSites.map((s, idx) => {
                     const targetUrl = LtxCard.buildSearchUrl(s.urlTemplate, item.code);
-                    return `<button type="button" class="ltx-mini-btn ltx-audit-site-btn" data-site-idx="${idx}" title="${LtxUtil.escapeHtml(targetUrl)} (클릭: 팝업 / Ctrl·휠클릭: 새 탭)">${LtxUtil.escapeHtml(s.name)}</button>`;
+                    const delaySec = Math.max(0, Math.min(600, Math.round(Number(s.delaySec) || 0)));
+                    return `<span class="ltx-audit-site-wrap">
+                        <button type="button" class="ltx-mini-btn ltx-audit-site-btn" data-site-idx="${idx}" title="${LtxUtil.escapeHtml(targetUrl)} (클릭: 팝업 / Ctrl·휠클릭: 새 탭)">${LtxUtil.escapeHtml(s.name)}</button>
+                        <input type="number" class="ltx-audit-site-delay" data-site-idx="${idx}" min="0" max="600" step="1" value="${delaySec}" title="팝업 로딩 후 스크랩 전 대기 시간(초). 0이면 즉시" />
+                        <span class="ltx-audit-delay-unit">초</span>
+                    </span>`;
                 }).join('')
                 : `<span class="ltx-ext-empty">등록된 extLink 사이트 없음</span>`;
 
@@ -1622,9 +1712,13 @@ const LtxModal = (() => {
                     const overrideInput = panel.querySelector('.ltx-audit-search-override');
                     const searchTerm = overrideInput?.value?.trim() || item.code;
                     const targetUrl = LtxCard.buildSearchUrl(site.urlTemplate, searchTerm);
+                    // 입력란의 최신 딜레이를 반영 (변경 미저장 시에도 즉시 적용)
+                    const delayInput = panel.querySelector(`.ltx-audit-site-delay[data-site-idx="${btn.dataset.siteIdx}"]`);
+                    const liveDelaySec = Math.max(0, Math.min(600, Math.round(Number(delayInput?.value) || 0)));
+                    const scrapeSite = { ...site, delaySec: liveDelaySec };
                     // selector가 있으면 작업 등록 후 팝업 열기 (차단 시 팝업 DOM 브리지 자동 전환)
-                    if (site.selectors && Object.keys(site.selectors).length) {
-                        scrapeAndFill(site, searchTerm, panel);
+                    if (scrapeSite.selectors && Object.keys(scrapeSite.selectors).length) {
+                        scrapeAndFill(scrapeSite, searchTerm, panel);
                     }
                     openAuditSearchPopup(targetUrl, e);
                 });
@@ -1641,6 +1735,23 @@ const LtxModal = (() => {
                 btn.addEventListener('auxclick', (e) => {
                     if (e.button === 1) { e.preventDefault(); e.stopPropagation(); }
                 });
+            });
+
+            // 사이트별 스크랩 딜레이(초) 입력값을 extSites 설정에 저장
+            panel.querySelectorAll('.ltx-audit-site-delay').forEach(delayInput => {
+                const persistDelay = () => {
+                    const idx = Number(delayInput.dataset.siteIdx);
+                    const sites = LtxCard.getExtSites();
+                    const target = sites[idx];
+                    if (!target) return;
+                    let val = Math.round(Number(delayInput.value) || 0);
+                    if (!Number.isFinite(val) || val < 0) val = 0;
+                    if (val > 600) val = 600;
+                    delayInput.value = String(val);
+                    sites[idx] = { ...target, delaySec: val };
+                    LtxCard.setExtSites(sites);
+                };
+                delayInput.addEventListener('change', persistDelay);
             });
 
             // 표지 미리보기
@@ -1800,7 +1911,8 @@ const LtxModal = (() => {
         function renderAudit() {
             const userEditedMap = LtxIDB.getUserEditedMap();
             const userEditedCount = Object.keys(userEditedMap).length;
-            const stats = { no_title: [], no_link: [], no_actors: [], no_cover: [], all_missing: [], user_edited: [] };
+            const heldMap = LtxIDB.getHeldMap();
+            const stats = { no_title: [], no_link: [], no_actors: [], no_cover: [], all_missing: [], user_edited: [], held: [] };
 
             for (const item of LtxIDB.items.values()) {
                 if (!item?.code) continue;
@@ -1809,12 +1921,20 @@ const LtxModal = (() => {
                 const ma = !Array.isArray(item.actors) || item.actors.length === 0;
                 const mc = !item.cover || !String(item.cover).trim();
                 const isUserEdited = Boolean(userEditedMap[item.code]);
+                const isHeld = Boolean(heldMap[item.code]);
+                const entry = { item, mt, ml, ma, mc, isUserEdited, isHeld };
+                // 보류된 작품은 누락 필터 탭에서 제외하고 '수정 보류' 탭에서만 관리
+                if (isHeld) {
+                    stats.held.push(entry);
+                    if (isUserEdited) stats.user_edited.push(entry);
+                    continue;
+                }
                 if (mt) stats.no_title.push(item);
                 if (ml) stats.no_link.push(item);
                 if (ma) stats.no_actors.push(item);
                 if (mc) stats.no_cover.push(item);
-                if (mt || ml || ma || mc) stats.all_missing.push({ item, mt, ml, ma, mc, isUserEdited });
-                if (isUserEdited) stats.user_edited.push({ item, mt, ml, ma, mc, isUserEdited });
+                if (mt || ml || ma || mc) stats.all_missing.push(entry);
+                if (isUserEdited) stats.user_edited.push(entry);
             }
 
             modal.querySelector('#idb-total-badge').textContent = `(총 ${LtxIDB.items.size}편)`;
@@ -1825,7 +1945,8 @@ const LtxModal = (() => {
                 no_link: 'link 누락',
                 no_actors: 'actors 누락',
                 no_cover: 'cover 누락',
-                user_edited: '누락 수정'
+                user_edited: '누락 수정',
+                held: '수정 보류'
             };
             modal.querySelectorAll('.ltx-modal-tab').forEach(t => {
                 const f = t.dataset.filter;
@@ -1851,7 +1972,7 @@ const LtxModal = (() => {
                 return '날짜 없음';
             };
 
-            let pool = filterType === 'user_edited' ? stats.user_edited : stats.all_missing;
+            let pool = filterType === 'user_edited' ? stats.user_edited : (filterType === 'held' ? stats.held : stats.all_missing);
             if (filterType === 'no_title') pool = pool.filter(x => x.mt);
             if (filterType === 'no_link') pool = pool.filter(x => x.ml);
             if (filterType === 'no_actors') pool = pool.filter(x => x.ma);
@@ -1863,10 +1984,14 @@ const LtxModal = (() => {
             pool = pool.slice().sort((a, b) => getAuditTimestamp(a.item) - getAuditTimestamp(b.item));
             currentFiltered = pool;
             selCntEl.textContent = String(selectedCodes.size);
-            bodyEl.innerHTML = pool.length ? '' : `<div class="ltx-modal-empty">${filterType === 'user_edited' ? '누락이 보완된 작품이 없습니다.' : '누락된 작품이 없습니다.'}</div>`;
+            if (holdSelCntEl) holdSelCntEl.textContent = String(selectedCodes.size);
+            const emptyText = filterType === 'user_edited'
+                ? '누락이 보완된 작품이 없습니다.'
+                : (filterType === 'held' ? '수정 보류된 작품이 없습니다.' : '누락된 작품이 없습니다.');
+            bodyEl.innerHTML = pool.length ? '' : `<div class="ltx-modal-empty">${emptyText}</div>`;
 
             const frag = document.createDocumentFragment();
-            for (const { item, mt, ml, ma, mc, isUserEdited } of pool.slice(0, 100)) {
+            for (const { item, mt, ml, ma, mc, isUserEdited, isHeld } of pool.slice(0, 100)) {
                 const tags = [mt && 'title 없음', ml && 'link 없음', ma && 'actors 없음', mc && 'cover 없음'].filter(Boolean);
                 const dateLabel = formatAuditDate(item);
                 const wrap = document.createElement('div');
@@ -1884,11 +2009,16 @@ const LtxModal = (() => {
                     </div>
                     <div style="display:flex;align-items:center;gap:6px;flex:none;">
                         <button type="button" class="ltx-mini-btn sync-one" ${(isBatchSyncing || syncingSingleCode === item.code) ? 'disabled' : ''} title="서버(?q=${LtxUtil.escapeHtml(item.code)})에서 최신 데이터 확인 및 업데이트">${syncingSingleCode === item.code ? '확인 중…' : '업데이트'}</button>
+                        <button type="button" class="ltx-mini-btn hold ${isHeld ? 'active' : ''}" title="${isHeld ? '수정 보류 해제 (누락 필터 탭에 다시 표시)' : '수정 보류로 이동 (누락 필터 탭에서 제외)'}">${isHeld ? '보류 해제' : '보류'}</button>
                         <button type="button" class="ltx-mini-btn edit">${editingCode === item.code ? '닫기' : '편집'}</button>
                         <button type="button" class="ltx-mini-btn danger">DB 삭제</button>
                     </div>
                 `;
-                row.querySelector('.ltx-row-select-chk').addEventListener('change', (e) => { e.target.checked ? selectedCodes.add(item.code) : selectedCodes.delete(item.code); selCntEl.textContent = String(selectedCodes.size); });
+                row.querySelector('.ltx-row-select-chk').addEventListener('change', (e) => {
+                    e.target.checked ? selectedCodes.add(item.code) : selectedCodes.delete(item.code);
+                    selCntEl.textContent = String(selectedCodes.size);
+                    if (holdSelCntEl) holdSelCntEl.textContent = String(selectedCodes.size);
+                });
                 row.querySelector('.sync-one').addEventListener('click', async () => {
                     if (isBatchSyncing || syncingSingleCode) return;
                     const syncWin = openBgSyncWindow(item.code);
@@ -1936,6 +2066,18 @@ const LtxModal = (() => {
                         syncingSingleCode = null;
                         if (document.body.contains(modal)) renderAudit();
                     }
+                });
+                row.querySelector('.hold').addEventListener('click', () => {
+                    if (isHeld) {
+                        LtxIDB.removeHeldCodes([item.code]);
+                        deps.notifyFn?.(`${item.code} 보류 해제`);
+                    } else {
+                        LtxIDB.addHeldCodes([item.code]);
+                        deps.notifyFn?.(`${item.code} 수정 보류 처리`);
+                    }
+                    selectedCodes.delete(item.code);
+                    if (editingCode === item.code) editingCode = null;
+                    renderAudit();
                 });
                 row.querySelector('.edit').addEventListener('click', () => {
                     editingCode = (editingCode === item.code) ? null : item.code;
@@ -2194,17 +2336,30 @@ const LtxModal = (() => {
                 }
             });
         });
+        modal.querySelector('#idb-hold-sel').addEventListener('click', () => {
+            if (!selectedCodes.size) { alert('보류할 작품을 선택해 주세요.'); return; }
+            const codes = Array.from(selectedCodes);
+            const added = LtxIDB.addHeldCodes(codes);
+            selectedCodes.clear();
+            if (editingCode) editingCode = null;
+            deps.notifyFn?.(`${added}건 수정 보류 처리 (기존 보류 ${codes.length - added}건)`);
+            renderAudit();
+        });
         modal.querySelector('#idb-del-sel').addEventListener('click', async () => {
             if (!selectedCodes.size || !confirm(`선택한 ${selectedCodes.size}건을 삭제하시겠습니까?`)) return;
-            await LtxIDB.deleteCodes(Array.from(selectedCodes));
+            const codes = Array.from(selectedCodes);
+            await LtxIDB.deleteCodes(codes);
             selectedCodes.clear();
+            if (editingCode) editingCode = null;
             if (deps.updateMainBtnFn) deps.updateMainBtnFn();
             renderAudit();
         });
         modal.querySelector('#idb-del-all').addEventListener('click', async () => {
             if (!currentFiltered.length || !confirm(`현재 필터의 ${currentFiltered.length}건 전체를 삭제하시겠습니까?`)) return;
-            await LtxIDB.deleteCodes(currentFiltered.map(x => x.item.code));
+            const codes = currentFiltered.map(x => x.item.code);
+            await LtxIDB.deleteCodes(codes);
             selectedCodes.clear();
+            if (editingCode) editingCode = null;
             if (deps.updateMainBtnFn) deps.updateMainBtnFn();
             renderAudit();
         });

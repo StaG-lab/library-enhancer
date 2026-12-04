@@ -325,6 +325,7 @@ const LtxIDB = (() => {
     const DB_VERSION = 1;
     const STORE_NAME = 'items';
     const USER_EDITED_KEY = 'ltx_user_edited_items_v1';
+    const HELD_KEY = 'ltx_held_codes_v1';
     const EDITABLE_FIELDS = ['title', 'link', 'actors', 'cover', 'maker', 'date', 'director', 'genres', 'shot'];
 
     const accumulatedItems = new Map();
@@ -438,6 +439,42 @@ const LtxIDB = (() => {
 
     function saveUserEditedMap(mapObj) {
         LtxUtil.store.set(USER_EDITED_KEY, mapObj || {});
+    }
+
+    function getHeldMap() {
+        const raw = LtxUtil.store.get(HELD_KEY, {});
+        return (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+    }
+
+    function saveHeldMap(mapObj) {
+        LtxUtil.store.set(HELD_KEY, mapObj || {});
+    }
+
+    /**
+     * '수정 보류' 상태 저장 (audit 모달에서 사용). code -> { heldAt }
+     */
+    function addHeldCodes(codesArray) {
+        if (!Array.isArray(codesArray) || !codesArray.length) return 0;
+        const map = getHeldMap();
+        let count = 0;
+        for (const c of codesArray) {
+            const code = String(c || '').trim();
+            if (code && !map[code]) { map[code] = { heldAt: Date.now() }; count++; }
+        }
+        if (count > 0) saveHeldMap(map);
+        return count;
+    }
+
+    function removeHeldCodes(codesArray) {
+        if (!Array.isArray(codesArray) || !codesArray.length) return 0;
+        const map = getHeldMap();
+        let count = 0;
+        for (const c of codesArray) {
+            const code = String(c || '').trim();
+            if (code && map[code]) { delete map[code]; count++; }
+        }
+        if (count > 0) saveHeldMap(map);
+        return count;
     }
 
     function applyUserEditedFields(targetItem, entry) {
@@ -571,6 +608,7 @@ const LtxIDB = (() => {
             pendingUpserts.delete(c);
         }
         removeUserEditedCodes(codesArray);
+        removeHeldCodes(codesArray);
         const db = await openDB();
         return new Promise((resolve, reject) => {
             const tx = db.transaction(STORE_NAME, 'readwrite');
@@ -612,6 +650,9 @@ const LtxIDB = (() => {
         removeUserEditedCodes,
         exportUserEditedPayload,
         importUserEditedItems,
-        getMissingDataCount
+        getMissingDataCount,
+        getHeldMap,
+        addHeldCodes,
+        removeHeldCodes
     };
 })();

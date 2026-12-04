@@ -923,6 +923,17 @@ article.card:focus-within .ltx-ext-menu-wrap,
     color: #fbbf24;
 }
 
+.ltx-mini-btn.hold {
+    border-color: rgba(251, 191, 36, 0.5);
+    color: #fbbf24;
+}
+
+.ltx-mini-btn.hold.active {
+    background: rgba(251, 191, 36, 0.16);
+    border-color: #fbbf24;
+    color: #fbbf24;
+}
+
 .ltx-mini-btn.danger {
     border-color: rgba(248, 113, 113, 0.5);
     color: #f87171;
@@ -964,6 +975,43 @@ article.card:focus-within .ltx-ext-menu-wrap,
     padding: 1px 5px;
     border-radius: 4px;
     color: #38bdf8;
+}
+
+/* 외부 사이트 순서변경 바 */
+.ltx-ext-order-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-top: 6px;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.ltx-ext-order-label {
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: #cbd5e1;
+}
+
+.ltx-mini-btn.order-up,
+.ltx-mini-btn.order-down {
+    border-color: rgba(56, 189, 248, 0.5);
+    color: #38bdf8;
+}
+
+.ltx-mini-btn.order-up:disabled,
+.ltx-mini-btn.order-down:disabled {
+    opacity: 0.35;
+    cursor: default;
+}
+
+/* 외부 사이트 행 체크박스 */
+.ltx-row-order-chk {
+    width: 15px;
+    height: 15px;
+    accent-color: #4cd498;
+    cursor: pointer;
+    margin: 0;
+    flex: none;
 }
 
 .ltx-ext-selectors {
@@ -1490,6 +1538,11 @@ dialog.viewer[data-ltx-user-viewer="true"] p b {
     flex: none;
 }
 
+.ltx-audit-sync-row-edit-btn {
+    margin-left: auto;
+    flex: none;
+}
+
 .ltx-audit-sync-field-tag {
     display: inline-block;
     padding: 1px 6px;
@@ -1525,4 +1578,33 @@ dialog.viewer[data-ltx-user-viewer="true"] p b {
     justify-content: space-between;
     gap: 8px;
     flex-wrap: wrap;
+}
+
+/* 감사 편집 패널: 외부 사이트 버튼 + 딜레이 입력 그룹 */
+.ltx-audit-site-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.ltx-audit-site-delay {
+    width: 48px;
+    padding: 3px 5px;
+    border: 1px solid var(--line, #2a2c34);
+    background: #0f1014;
+    color: #e2e8f0;
+    border-radius: 5px;
+    font-size: 0.72rem;
+    text-align: right;
+}
+
+.ltx-audit-site-delay:focus {
+    outline: none;
+    border-color: #38bdf8;
+}
+
+.ltx-audit-delay-unit {
+    font-size: 0.7rem;
+    color: #94a3b8;
+    white-space: nowrap;
 }
