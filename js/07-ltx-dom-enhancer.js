@@ -6,8 +6,8 @@ const GM_BACKUP_MENU_ACTIONS = {
     'CSV 다운로드': () => { exportCurrentCsv(); flashStatus('CSV 완료', 1200); },
     'JSON 파일 병합': () => handleMergeJsonFiles(),
     'CSV 파일 병합': () => handleMergeCsvFiles(),
-    '캐시·설정 백업': () => LtxActor.openSelectiveBackupModal(flashStatus),
-    '캐시·설정 복원': () => LtxActor.openSelectiveRestoreModal(flashStatus),
+    '로컬저장소 백업': () => LtxActor.openSelectiveBackupModal(flashStatus),
+    '로컬저장소 복원': () => LtxActor.openSelectiveRestoreModal(flashStatus),
     '로컬저장소 초기화': () => LtxActor.openSelectiveResetModal(flashStatus)
 };
 
@@ -96,8 +96,8 @@ function mountHeaderControls() {
     addMenuItem('JSON 파일 병합', GM_BACKUP_MENU_ACTIONS['JSON 파일 병합']);
     addMenuItem('CSV 파일 병합', GM_BACKUP_MENU_ACTIONS['CSV 파일 병합']);
     addDivider();
-    addMenuItem('캐시·설정 백업', GM_BACKUP_MENU_ACTIONS['캐시·설정 백업']);
-    addMenuItem('캐시·설정 복원', GM_BACKUP_MENU_ACTIONS['캐시·설정 복원']);
+    addMenuItem('로컬저장소 백업', GM_BACKUP_MENU_ACTIONS['로컬저장소 백업']);
+    addMenuItem('로컬저장소 복원', GM_BACKUP_MENU_ACTIONS['로컬저장소 복원']);
     addDivider();
     addMenuItem('로컬저장소 초기화', GM_BACKUP_MENU_ACTIONS['로컬저장소 초기화'], '', '#f87171');
 

@@ -883,6 +883,32 @@ article.card:focus-within .ltx-ext-menu-wrap,
     border-radius: 9px;
 }
 
+.ltx-ext-site-row.dragging {
+    opacity: 0.5;
+    border-color: #38bdf8;
+    background: rgba(56, 189, 248, 0.15);
+}
+
+.ltx-drag-handle {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex: none;
+    cursor: grab;
+    color: #94a3b8;
+    font-size: 1.1rem;
+    line-height: 1;
+    user-select: none;
+}
+
+.ltx-drag-handle:active {
+    cursor: grabbing;
+}
+
+.ltx-ext-site-row:has(.ltx-drag-handle:active) {
+    cursor: grabbing;
+}
+
 .ltx-row-actions {
     display: inline-flex;
     align-items: center;

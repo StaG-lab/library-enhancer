@@ -156,7 +156,7 @@ const LtxActor = (() => {
 
         const cacheCountLabel = document.querySelector('.ltx-actor-cache-count');
         if (cacheCountLabel && typeof LtxCard !== 'undefined') {
-            cacheCountLabel.textContent = `캐시·설정 백업`;
+            cacheCountLabel.textContent = `로컬저장소 백업`;
         }
 
         const skipCountLabel = document.querySelector('.ltx-actor-batch-label');

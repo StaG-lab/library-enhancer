@@ -555,19 +555,56 @@ const LtxModal = (() => {
             sites.forEach((site, idx) => {
                 const row = document.createElement('div');
                 row.className = 'ltx-ext-site-row';
+                row.draggable = true;
+                row.dataset.siteId = site.id;
                 row.innerHTML = `
+                    <span class="ltx-drag-handle" title="드래그하여 순서 변경">⋮⋮</span>
                     <div class="ltx-ext-site-info"><div class="ltx-ext-site-title">${idx + 1}. ${LtxUtil.escapeHtml(site.name)}</div><div class="ltx-ext-site-url">${LtxUtil.escapeHtml(site.urlTemplate)}</div></div>
                     <div class="ltx-row-actions">
-                        <button type="button" class="ltx-mini-btn up" ${idx === 0 ? 'disabled' : ''}>▲</button>
-                        <button type="button" class="ltx-mini-btn down" ${idx === sites.length - 1 ? 'disabled' : ''}>▼</button>
                         <button type="button" class="ltx-mini-btn edit">수정</button>
                         <button type="button" class="ltx-mini-btn danger">삭제</button>
                     </div>
                 `;
-                row.querySelector('.up').addEventListener('click', () => { [sites[idx - 1], sites[idx]] = [sites[idx], sites[idx - 1]]; LtxCard.setExtSites(sites); renderSites(); });
-                row.querySelector('.down').addEventListener('click', () => { [sites[idx + 1], sites[idx]] = [sites[idx], sites[idx + 1]]; LtxCard.setExtSites(sites); renderSites(); });
                 row.querySelector('.edit').addEventListener('click', () => openExtSiteEditModal(site, () => openExtSitesManagerModal()));
                 row.querySelector('.danger').addEventListener('click', () => { LtxCard.setExtSites(sites.filter(s => s.id !== site.id)); renderSites(); });
+
+                // 드래그 앤 드롭 정렬
+                row.addEventListener('dragstart', (e) => {
+                    e.target.classList.add('dragging');
+                    e.dataTransfer.setData('text/plain', site.id);
+                    e.dataTransfer.effectAllowed = 'move';
+                });
+                row.addEventListener('dragend', () => {
+                    row.classList.remove('dragging');
+                });
+                row.addEventListener('dragover', (e) => {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'move';
+                    const dragging = bodyEl.querySelector('.dragging');
+                    if (dragging && dragging !== row) {
+                        const rect = row.getBoundingClientRect();
+                        const midY = rect.top + rect.height / 2;
+                        if (e.clientY < midY) {
+                            row.parentElement.insertBefore(dragging, row);
+                        } else {
+                            row.parentElement.insertBefore(dragging, row.nextSibling);
+                        }
+                    }
+                });
+                row.addEventListener('drop', (e) => {
+                    e.preventDefault();
+                    const draggedId = e.dataTransfer.getData('text/plain');
+                    if (!draggedId) return;
+                    const sites = LtxCard.getExtSites();
+                    const draggedIdx = sites.findIndex(s => s.id === draggedId);
+                    const targetIdx = sites.findIndex(s => s.id === site.id);
+                    if (draggedIdx === -1 || targetIdx === -1 || draggedIdx === targetIdx) return;
+                    const [moved] = sites.splice(draggedIdx, 1);
+                    sites.splice(targetIdx, 0, moved);
+                    LtxCard.setExtSites(sites);
+                    renderSites();
+                });
+
                 bodyEl.appendChild(row);
             });
         }
@@ -1200,8 +1237,6 @@ const LtxModal = (() => {
                 <div class="ltx-modal-toolbar">
                     <input type="text" class="ltx-modal-search" id="idb-audit-search" placeholder="품번(code) 또는 제목 검색…" />
                     <button type="button" class="ltx-modal-action-btn primary" id="idb-sync-all" title="현재 필터의 누락 작품들을 서버(?q=품번)에서 백그라운드로 조회해 갱신된 데이터를 업데이트">누락 일괄 업데이트</button>
-                    <button type="button" class="ltx-modal-action-btn" id="idb-user-backup" title="사용자가 직접 입력하여 누락 수정한 데이터만 JSON으로 백업">누락 수정 백업 (<span id="idb-user-cnt">0</span>)</button>
-                    <button type="button" class="ltx-modal-action-btn" id="idb-user-restore" title="백업한 누락 수정 데이터(JSON) 복원">누락 수정 복원</button>
                     <button type="button" class="ltx-modal-action-btn warning" id="idb-del-sel">선택 삭제 (<span id="idb-sel-cnt">0</span>)</button>
                     <button type="button" class="ltx-modal-action-btn danger" id="idb-del-all" style="color:#f87171;">현재 필터 전체 삭제</button>
                 </div>
@@ -1212,7 +1247,6 @@ const LtxModal = (() => {
 
         const bodyEl = modal.querySelector('#idb-audit-body');
         const selCntEl = modal.querySelector('#idb-sel-cnt');
-        const userCntEl = modal.querySelector('#idb-user-cnt');
         const syncAllBtn = modal.querySelector('#idb-sync-all');
         const syncStatusEl = modal.querySelector('#idb-sync-status');
         let currentFiltered = [];
@@ -1864,7 +1898,6 @@ const LtxModal = (() => {
             }
 
             modal.querySelector('#idb-total-badge').textContent = `(총 ${LtxIDB.items.size}편)`;
-            userCntEl.textContent = String(userEditedCount);
             const tabLabels = {
                 all_missing: '전체 누락',
                 no_title: 'title 누락',
@@ -2207,38 +2240,6 @@ const LtxModal = (() => {
                     renderAudit();
                 }
             }
-        });
-        modal.querySelector('#idb-user-backup').addEventListener('click', () => {
-            const payload = LtxIDB.exportUserEditedPayload();
-            if (!payload.count) { alert('백업할 누락 수정 데이터가 없습니다.'); return; }
-            const dateStr = LtxUtil.formatKstDate();
-            LtxUtil.downloadJson(payload, `ltx-user-edited-backup-${dateStr}.json`);
-            if (deps.notifyFn) deps.notifyFn(`누락 수정 데이터 ${payload.count}건 백업 완료`);
-        });
-        modal.querySelector('#idb-user-restore').addEventListener('click', () => {
-            LtxUtil.selectLocalFiles('.json,application/json', async (files) => {
-                try {
-                    const combined = [];
-                    for (const file of files) {
-                        const parsed = JSON.parse(await file.text());
-                        if (Array.isArray(parsed)) combined.push(...parsed);
-                        else if (parsed && Array.isArray(parsed.items)) combined.push(...parsed.items);
-                    }
-                    if (!combined.length) { alert('복원할 누락 수정 데이터가 파일에 없습니다.'); return; }
-                    const restoredCount = await LtxIDB.importUserEditedItems(combined);
-                    if (typeof LtxCard !== 'undefined') {
-                        LtxCard.refreshUserPatchedCards?.();
-                        LtxCard.injectAliasActorCards?.(openListPickerModal, deps.notifyFn);
-                        LtxCard.syncActorPanelUserActors?.();
-                    }
-                    if (typeof LtxActor !== 'undefined') LtxActor.refreshAllTagNames?.();
-                    if (deps.updateMainBtnFn) deps.updateMainBtnFn();
-                    if (deps.notifyFn) deps.notifyFn(`누락 수정 데이터 ${restoredCount}건 복원 완료`);
-                    renderAudit();
-                } catch (err) {
-                    alert(`백업 파일 복원 오류: ${err.message}`);
-                }
-            });
         });
         modal.querySelector('#idb-del-sel').addEventListener('click', async () => {
             if (!selectedCodes.size || !confirm(`선택한 ${selectedCodes.size}건을 삭제하시겠습니까?`)) return;
