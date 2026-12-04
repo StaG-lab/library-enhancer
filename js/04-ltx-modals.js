@@ -524,7 +524,7 @@ const LtxModal = (() => {
                         <input type="text" class="ltx-ext-url-input" placeholder="코드검색주소 (예: https://example.com/search?q={code})" />
                         <button type="button" class="ltx-modal-action-btn primary ltx-ext-submit-btn">추가</button>
                     </div>
-                    <div class="ltx-ext-form-help">※ 최대 <strong>18개</strong>까지 등록 가능. URI에 검색 키워드가 들어갈 곳에 {code} 삽입.</div>
+                    <div class="ltx-ext-form-help">※ 최대 <strong>20개</strong>까지 등록 가능. URI에 검색 키워드가 들어갈 곳에 {code} 삽입.</div>
                 </div>
                 <div class="ltx-modal-body"></div>
             `
@@ -647,7 +647,7 @@ const LtxModal = (() => {
                     anonymous: false,
                     redirect: 'follow',
                     responseType: 'text',
-                    timeout: 15000
+                    timeout: 8000
                 }).then(r => {
                     resolve(inspectResponse(r, url));
                 }).catch(err => {
@@ -664,7 +664,7 @@ const LtxModal = (() => {
                     anonymous: false,
                     redirect: 'follow',
                     responseType: 'text',
-                    timeout: 15000,
+                    timeout: 8000,
                     onload: r => resolve(inspectResponse(r, url)),
                     onerror: err => reject(normalizeRequestError(err, url)),
                     ontimeout: () => reject(new Error('요청 시간 초과')),
@@ -890,7 +890,8 @@ const LtxModal = (() => {
     // --------------------------------------------------------------------------
     const POPUP_SCRAPE_JOB_KEY = 'ltx_pending_popup_scrape_v1';
     const POPUP_SCRAPE_RES_KEY = 'ltx_popup_scrape_result_v1';
-    const POPUP_SCRAPE_TTL_MS = 180000;
+    const POPUP_SCRAPE_TTL_MS = 30000;
+    const POPUP_POLL_INTERVAL_MS = 500;
 
     function gmGetJson(key, fallback = null) {
         try {
@@ -917,6 +918,16 @@ const LtxModal = (() => {
         } catch (_) { }
     }
 
+    // 스크랩 결과에 실제로 유의미한 값이 있는지 판정 (빈 문자열·빈 배열만 있는 결과 제외)
+    function hasScrapeData(extracted) {
+        if (!extracted || typeof extracted !== 'object') return false;
+        return Object.values(extracted).some(v => {
+            if (v == null) return false;
+            if (Array.isArray(v)) return v.some(item => item && String(item).trim());
+            return String(v).trim() !== '';
+        });
+    }
+
     // 팝업(외부 사이트) 측 브리지: 페이지 로딩 & 인증 통과 후 live DOM에서 selector 추출
     function initPopupScrapeBridge() {
         const job = gmGetJson(POPUP_SCRAPE_JOB_KEY, null);
@@ -925,18 +936,46 @@ const LtxModal = (() => {
         let done = false;
         let obs = null;
         let pollTimer = null;
-        let settleTimer = null;
+        let networkIdleTimer = null;
+        let pendingRequests = 0;
+        const originalFetch = window.fetch;
+        const originalXhrOpen = XMLHttpRequest.prototype.open;
+        const originalXhrSend = XMLHttpRequest.prototype.send;
 
         const cleanup = () => {
             if (obs) { obs.disconnect(); obs = null; }
             if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
-            if (settleTimer) { clearTimeout(settleTimer); settleTimer = null; }
+            if (networkIdleTimer) { clearTimeout(networkIdleTimer); networkIdleTimer = null; }
+            // fetch/XHR 훅 복원
+            window.fetch = originalFetch;
+            XMLHttpRequest.prototype.open = originalXhrOpen;
+            XMLHttpRequest.prototype.send = originalXhrSend;
+        };
+
+        // 네트워크 활동 추적 (fetch/XHR 진행 중인 요청 수 카운트)
+        window.fetch = function (...args) {
+            pendingRequests++;
+            const p = originalFetch.apply(this, args);
+            p.finally(() => { pendingRequests = Math.max(0, pendingRequests - 1); });
+            return p;
+        };
+        XMLHttpRequest.prototype.open = function (...args) {
+            this._ltxUrl = args[1];
+            return originalXhrOpen.apply(this, args);
+        };
+        XMLHttpRequest.prototype.send = function (...args) {
+            pendingRequests++;
+            const onLoadEnd = () => { pendingRequests = Math.max(0, pendingRequests - 1); };
+            this.addEventListener('loadend', onLoadEnd, { once: true });
+            return originalXhrSend.apply(this, args);
         };
 
         const tryExtract = () => {
             if (done) return;
-            if (document.readyState !== 'complete') return;
+            // DOMContentLoaded 이상 + 네트워크 유휴 + 챌린지 페이지 아님
+            if (document.readyState === 'loading') return;
             if (isChallengeDom(document)) return;
+            if (pendingRequests > 0) return; // 진행 중인 요청 있으면 대기
 
             const currentJob = gmGetJson(POPUP_SCRAPE_JOB_KEY, null);
             if (!currentJob || currentJob.jobId !== job.jobId) {
@@ -946,41 +985,42 @@ const LtxModal = (() => {
             }
 
             const extracted = extractBySelectors(document, currentJob.selectors, location.href);
-            if (Object.keys(extracted).length > 0) {
-                // 동일 렌더링 배치의 다른 selector가 마저 채워지도록 짧게 안정화 대기
-                if (settleTimer) return;
-                settleTimer = setTimeout(() => {
-                    if (done) return;
-                    done = true;
-                    cleanup();
-                    const finalExtracted = extractBySelectors(document, currentJob.selectors, location.href);
-                    gmSetJson(POPUP_SCRAPE_RES_KEY, {
-                        jobId: currentJob.jobId,
-                        finalUrl: location.href,
-                        extracted: finalExtracted,
-                        ts: Date.now()
-                    });
-                    gmDelKey(POPUP_SCRAPE_JOB_KEY);
-                }, 200);
+            // 유의미한 데이터가 있는지 검증 (빈 문자열만 있는 필드 제외)
+            if (hasScrapeData(extracted)) {
+                done = true;
+                cleanup();
+                gmSetJson(POPUP_SCRAPE_RES_KEY, {
+                    jobId: currentJob.jobId,
+                    finalUrl: location.href,
+                    extracted,
+                    ts: Date.now()
+                });
+                gmDelKey(POPUP_SCRAPE_JOB_KEY);
+                return;
             }
         };
 
-        const startWatching = () => {
+        const beginWatching = () => {
             tryExtract();
             if (done) return;
             if (document.body) {
                 obs = new MutationObserver(tryExtract);
                 obs.observe(document.body, { childList: true, subtree: true });
             }
-            pollTimer = setInterval(tryExtract, 300);
+            pollTimer = setInterval(tryExtract, POPUP_POLL_INTERVAL_MS);
+            // 전체 타임아웃
             setTimeout(() => { if (!done) { done = true; cleanup(); } }, POPUP_SCRAPE_TTL_MS);
         };
 
-        if (document.readyState === 'complete') startWatching();
-        else window.addEventListener('load', startWatching, { once: true });
+        // DOMContentLoaded 시점부터 감시 시작 (readyState complete보다 빠름)
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', beginWatching, { once: true });
+        } else {
+            beginWatching();
+        }
     }
 
-    function waitForPopupScrapeResult(jobId, timeoutMs = 120000) {
+    function waitForPopupScrapeResult(jobId, timeoutMs = 30000) {
         let settled = false;
         let listenerId = null;
         let pollTimer = null;
@@ -1090,47 +1130,53 @@ const LtxModal = (() => {
             selectors: site.selectors,
             createdAt: Date.now()
         });
-        const popupWaiter = waitForPopupScrapeResult(jobId, 120000);
+        const popupWaiter = waitForPopupScrapeResult(jobId, 30000);
 
         setStatus('스크랩 중…');
-        let bgBlockedOrEmpty = false;
-        try {
-            const { html, finalUrl, isChallenge } = await fetchHtmlFollowingRedirects(targetUrl);
-            if (isChallenge) {
-                bgBlockedOrEmpty = true;
-            } else {
+
+        // 백그라운드 요청과 팝업 브리지를 병렬로 실행 → 먼저 유의미한 데이터를 반환한 쪽을 사용
+        const bgTask = (async () => {
+            try {
+                const { html, finalUrl, isChallenge } = await fetchHtmlFollowingRedirects(targetUrl);
+                if (isChallenge) return null;
                 const doc = new DOMParser().parseFromString(html, 'text/html');
                 const extracted = extractBySelectors(doc, site.selectors, finalUrl);
-                if (Object.keys(extracted).length > 0) {
-                    popupWaiter.cancel();
-                    gmDelKey(POPUP_SCRAPE_JOB_KEY);
-                    fillExtractedToPanel(extracted, panel);
-                    setStatus('완료 ✓');
-                    return;
+                return hasScrapeData(extracted) ? extracted : null;
+            } catch (err) {
+                if (err?.blocked) {
+                    const host = err.host || '대상 사이트';
+                    console.warn(`[LTX] GM 요청 권한 차단(${host}), 팝업 브리지 대기 전환`);
+                } else {
+                    console.warn('[LTX] 백그라운드 스크랩 실패, 팝업 브리지 대기 전환:', err);
                 }
-                bgBlockedOrEmpty = true;
+                return null;
             }
-        } catch (err) {
-            bgBlockedOrEmpty = true;
-            if (err?.blocked) {
-                const host = err.host || '대상 사이트';
-                console.warn(`[LTX] GM 요청 권한 차단(${host}), 팝업 브리지 대기 전환`);
-            } else {
-                console.warn('[LTX] 백그라운드 스크랩 실패, 팝업 브리지 대기 전환:', err);
-            }
-        }
+        })();
 
-        if (bgBlockedOrEmpty) {
-            setStatus('팝업 창에서 로딩/인증 대기 중…');
-            const popupRes = await popupWaiter.promise;
-            if (popupRes && popupRes.extracted && Object.keys(popupRes.extracted).length > 0) {
-                fillExtractedToPanel(popupRes.extracted, panel);
-                setStatus('완료 ✓ (팝업)');
+        const popupTask = popupWaiter.promise.then(res => {
+            const extracted = res && res.extracted;
+            return (extracted && hasScrapeData(extracted)) ? extracted : null;
+        });
+
+        let settled = false;
+        const settle = (winnerSrc, winnerData) => {
+            if (settled) return;
+            settled = true;
+            popupWaiter.cancel();
+            gmDelKey(POPUP_SCRAPE_JOB_KEY);
+            if (winnerData) {
+                fillExtractedToPanel(winnerData, panel);
+                setStatus(winnerSrc === 'bg' ? '완료 ✓' : '완료 ✓ (팝업)');
             } else {
-                gmDelKey(POPUP_SCRAPE_JOB_KEY);
                 setStatus('팝업 대기 시간 초과 또는 selector 미검출 (직접 입력 필요)', true);
             }
-        }
+        };
+
+        bgTask.then(v => { if (hasScrapeData(v)) settle('bg', v); }).catch(() => { });
+        popupTask.then(v => { if (hasScrapeData(v)) settle('popup', v); }).catch(() => { });
+
+        // 두 경로 모두 실패하면 전체 타임아웃으로 에러 표시
+        setTimeout(() => { if (!settled) settle(null, null); }, 30000);
     }
 
     // 3.누락 데이터 점검 및 정리 모달
@@ -1154,8 +1200,10 @@ const LtxModal = (() => {
                 <div class="ltx-modal-toolbar">
                     <input type="text" class="ltx-modal-search" id="idb-audit-search" placeholder="품번(code) 또는 제목 검색…" />
                     <button type="button" class="ltx-modal-action-btn primary" id="idb-sync-all" title="현재 필터의 누락 작품들을 서버(?q=품번)에서 백그라운드로 조회해 갱신된 데이터를 업데이트">누락 일괄 업데이트</button>
+                    <!--
                     <button type="button" class="ltx-modal-action-btn" id="idb-user-backup" title="사용자가 직접 입력하여 누락 수정한 데이터만 JSON으로 백업">누락 수정 백업 (<span id="idb-user-cnt">0</span>)</button>
                     <button type="button" class="ltx-modal-action-btn" id="idb-user-restore" title="백업한 누락 수정 데이터(JSON) 복원">누락 수정 복원</button>
+                    -->
                     <button type="button" class="ltx-modal-action-btn warning" id="idb-del-sel">선택 삭제 (<span id="idb-sel-cnt">0</span>)</button>
                     <button type="button" class="ltx-modal-action-btn danger" id="idb-del-all" style="color:#f87171;">현재 필터 전체 삭제</button>
                 </div>
