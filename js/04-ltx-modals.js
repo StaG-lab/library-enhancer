@@ -593,16 +593,16 @@ const LtxModal = (() => {
                 });
                 row.addEventListener('drop', (e) => {
                     e.preventDefault();
-                    const draggedId = e.dataTransfer.getData('text/plain');
-                    if (!draggedId) return;
+                    // 드래그 완료 후 현재 DOM 순서대로 sites 배열 재구성
+                    const rows = Array.from(bodyEl.querySelectorAll('.ltx-ext-site-row'));
+                    const newOrder = rows.map(r => r.dataset.siteId);
                     const sites = LtxCard.getExtSites();
-                    const draggedIdx = sites.findIndex(s => s.id === draggedId);
-                    const targetIdx = sites.findIndex(s => s.id === site.id);
-                    if (draggedIdx === -1 || targetIdx === -1 || draggedIdx === targetIdx) return;
-                    const [moved] = sites.splice(draggedIdx, 1);
-                    sites.splice(targetIdx, 0, moved);
-                    LtxCard.setExtSites(sites);
-                    renderSites();
+                    const siteMap = new Map(sites.map(s => [s.id, s]));
+                    const reordered = newOrder.map(id => siteMap.get(id)).filter(Boolean);
+                    if (reordered.length === sites.length) {
+                        LtxCard.setExtSites(reordered);
+                        renderSites();
+                    }
                 });
 
                 bodyEl.appendChild(row);
