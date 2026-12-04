@@ -1200,10 +1200,8 @@ const LtxModal = (() => {
                 <div class="ltx-modal-toolbar">
                     <input type="text" class="ltx-modal-search" id="idb-audit-search" placeholder="품번(code) 또는 제목 검색…" />
                     <button type="button" class="ltx-modal-action-btn primary" id="idb-sync-all" title="현재 필터의 누락 작품들을 서버(?q=품번)에서 백그라운드로 조회해 갱신된 데이터를 업데이트">누락 일괄 업데이트</button>
-                    <!--
                     <button type="button" class="ltx-modal-action-btn" id="idb-user-backup" title="사용자가 직접 입력하여 누락 수정한 데이터만 JSON으로 백업">누락 수정 백업 (<span id="idb-user-cnt">0</span>)</button>
                     <button type="button" class="ltx-modal-action-btn" id="idb-user-restore" title="백업한 누락 수정 데이터(JSON) 복원">누락 수정 복원</button>
-                    -->
                     <button type="button" class="ltx-modal-action-btn warning" id="idb-del-sel">선택 삭제 (<span id="idb-sel-cnt">0</span>)</button>
                     <button type="button" class="ltx-modal-action-btn danger" id="idb-del-all" style="color:#f87171;">현재 필터 전체 삭제</button>
                 </div>
