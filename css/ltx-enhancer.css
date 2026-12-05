@@ -66,6 +66,24 @@
     }
 }
 
+/* 큐 일시정지 상태 배지 */
+.ltx-avdbs-queue-badge.ltx-queue-paused {
+    background: rgba(251, 191, 36, 0.14);
+    border-color: rgba(251, 191, 36, 0.45);
+    color: #fbbf24;
+    animation: ltx-avdbs-pause-pulse 1.6s infinite ease-in-out;
+}
+
+@keyframes ltx-avdbs-pause-pulse {
+    0%,
+    100% {
+        opacity: 1;
+    }
+    50% {
+        opacity: 0.5;
+    }
+}
+
 @keyframes ltx-pulse-border {
 
     0%,
