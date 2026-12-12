@@ -9,6 +9,7 @@ const LtxActor = (() => {
     const NODATA_CACHE_KEY = 'ltx_avdbs_nodata_cache_v1';
     const IGNORED_CACHE_KEY = 'ltx_avdbs_ignored_cache_v1';
     const ACTOR_NAV_COUNT_CACHE_KEY = 'ltx_actor_nav_count_cache_v1';
+    const FAVORITE_ACTORS_CACHE_KEY = 'ltx_favorite_actors_v1';
     const SEARCH_INSERT_MODE_KEY = 'ltx_koen_insert_mode_v1';
     const QUEUE_PAUSED_KEY = 'ltx_avdbs_queue_paused_v1';
 
@@ -73,6 +74,7 @@ const LtxActor = (() => {
     const noDataCache = new Set();
     const ignoredCache = new Set();
     const actorCountsMap = new Map();
+    const favoriteJNames = new Set();
 
     const pendingQueue = [];
     const queuedSet = new Set();
@@ -145,6 +147,14 @@ const LtxActor = (() => {
             }
         }
 
+        const rawFavorites = LtxUtil.store.get(FAVORITE_ACTORS_CACHE_KEY, []);
+        if (Array.isArray(rawFavorites)) {
+            rawFavorites.forEach(n => {
+                const clean = String(n || '').trim();
+                if (clean) favoriteJNames.add(clean);
+            });
+        }
+
         // 큐 일시정지 상태 복원
         try {
             const saved = localStorage.getItem(QUEUE_PAUSED_KEY);
@@ -207,6 +217,21 @@ const LtxActor = (() => {
 
     function saveActorCountsMap() {
         LtxUtil.store.set(ACTOR_NAV_COUNT_CACHE_KEY, Object.fromEntries(actorCountsMap.entries()));
+    }
+
+    function saveFavoriteJNames() {
+        LtxUtil.store.set(FAVORITE_ACTORS_CACHE_KEY, Array.from(favoriteJNames));
+    }
+
+    function setFavoriteJNames(nextSet) {
+        const changed = nextSet.size !== favoriteJNames.size
+            || Array.from(nextSet).some(n => !favoriteJNames.has(n));
+        if (!changed) return false;
+        favoriteJNames.clear();
+        nextSet.forEach(n => favoriteJNames.add(n));
+        saveFavoriteJNames();
+        refreshAllTagNames();
+        return true;
     }
 
     function saveQueuePausedState() {
@@ -597,6 +622,7 @@ const LtxActor = (() => {
             }
             const origJName = el.dataset.ltxJname.trim();
             if (!origJName) return;
+            el.classList.toggle('ltx-fav-tag-highlight', favoriteJNames.has(origJName));
 
             const tagSpan = el.closest('article.card > div.body > div.who > div > span');
             if (tagSpan) tagSpan.classList.remove('ltx-rep-tag-hidden');
@@ -786,6 +812,96 @@ const LtxActor = (() => {
         else enqueueLookup(jName, false);
     }
 
+    /* ------------------------------------------------------------------ *
+     * 즐겨찾기 배우 동기화 및 #actor-panel 감시                          *
+     * 즐겨찾기 목록을 접었다 펼치면 Vue가 span.name을 재생성해           *
+     * data-ltx-* 속성과 한글 텍스트가 사라진다. 기존 감시자(main.main)는 *
+     * 패널을 포함하지 않으므로 패널 전용 감시자로 즉시 재바인딩한다.     *
+     * ------------------------------------------------------------------ */
+    let lastFavHeadCountText = null;
+    let actorPanelObserverInstalled = false;
+    let actorPanelSyncScheduled = false;
+
+    function parseFavHeadCount(countText) {
+        const m = String(countText || '').match(/\d+/);
+        return m ? Number(m[0]) : null;
+    }
+
+    function syncFavoriteActorsFromPanel() {
+        const panel = document.querySelector('#actor-panel');
+        if (!panel) return false;
+
+        const favListEl = panel.querySelector('.favs .fav-list');
+        const countEl = panel.querySelector('.favs button.fav-head > i')
+            || panel.querySelector('.fav-head i');
+        const countText = countEl ? (countEl.textContent || '').trim() : null;
+        lastFavHeadCountText = countText;
+        const parsedCount = parseFavHeadCount(countText);
+
+        if (!favListEl) {
+            // 접힌 상태에서는 목록 DOM이 없어 멤버를 판정할 수 없다.
+            // 카운트가 0으로 명시된 경우만 비우고, 그 외에는 기존 저장값을 유지한다.
+            // (펼칠 때 목록이 다시 렌더링되며 감시자가 재동기화한다.)
+            if (parsedCount === 0) return setFavoriteJNames(new Set());
+            return false;
+        }
+
+        const spans = Array.from(favListEl.querySelectorAll('span.name'));
+        // 재생성된 span은 data-ltx-jname이 없으므로 먼저 바인딩해 일본어명을 확정한다.
+        spans.forEach(span => bindActorSpan(span));
+        const collected = new Set();
+        spans.forEach(span => {
+            const jName = (span.dataset.ltxJname || '').trim() || extractOriginalJNameFromSpan(span);
+            if (jName) collected.add(jName);
+        });
+
+        if (collected.size === 0) {
+            if (parsedCount === 0) return setFavoriteJNames(new Set());
+            return false; // 렌더링 도중 빈 목록일 수 있어 기존 저장값 유지
+        }
+        return setFavoriteJNames(collected);
+    }
+
+    function syncActorPanelDom() {
+        const panel = document.querySelector('#actor-panel');
+        if (!panel) return;
+        panel.querySelectorAll(ACTOR_SPAN_SELECTOR).forEach(bindActorSpan);
+        syncFavoriteActorsFromPanel();
+    }
+
+    function ensureActorPanelObserver() {
+        if (actorPanelObserverInstalled || typeof MutationObserver === 'undefined' || !document.body) return;
+        actorPanelObserverInstalled = true;
+
+        const containsActorPanel = (node) => node.nodeType === 1
+            && (node.id === 'actor-panel' || Boolean(node.querySelector?.('#actor-panel')));
+        const isInActorPanel = (node) => {
+            const el = node.nodeType === 1 ? node : node.parentElement;
+            return Boolean(el?.closest?.('#actor-panel'));
+        };
+
+        new MutationObserver((records) => {
+            const relevant = records.some(record =>
+                isInActorPanel(record.target)
+                || containsActorPanel(record.target)
+                || Array.from(record.addedNodes || []).some(n => isInActorPanel(n) || containsActorPanel(n))
+                || Array.from(record.removedNodes || []).some(n => isInActorPanel(n))
+            );
+            if (!relevant || actorPanelSyncScheduled) return;
+            actorPanelSyncScheduled = true;
+            requestAnimationFrame(() => {
+                actorPanelSyncScheduled = false;
+                syncActorPanelDom();
+            });
+        }).observe(document.body, {
+            childList: true,
+            subtree: true,
+            characterData: true,
+            attributes: true,
+            attributeFilter: ['lang', 'title']
+        });
+    }
+
     function batchLookupUnfetched(notifyFn) {
         const candidates = new Set();
         for (const item of LtxIDB.items.values()) {
@@ -812,8 +928,9 @@ const LtxActor = (() => {
     }
 
     function parseActorToken(token) {
-        const m = token.match(/^\[([^,\[\]]+),([^,\[\]]+)(?:,\s*([^\]]+))?\]$/)
+        const m = token.match(/^\[([^,\[\]]+),([^,\[\]]+)(?:,\s*([^\[\]]+))?\]$/)
             || token.match(/^(.+?)\(([^,()]+)(?:,\s*(.+))?\)$/);
+
         if (!m) return null;
         return { kName: m[1].trim(), jName: m[2].trim(), eName: (m[3] || '').trim() };
     }
@@ -895,6 +1012,7 @@ const LtxActor = (() => {
                 { id: 'actors', label: '저장된 배우', countText: `${actorCache.size}명`, checked: true },
                 { id: 'nodata', label: '알수없는 배우', countText: `${noDataCache.size}명`, checked: true },
                 { id: 'ignored', label: '무시된 배우', countText: `${ignoredCache.size}명`, checked: true },
+                { id: 'favorites', label: '즐겨찾기 배우', countText: `${favoriteJNames.size}명`, checked: true },
                 { id: 'extsites', label: '외부 검색 사이트', countText: `${extSites.length}개`, checked: true },
                 { id: 'counts', label: '배우별 작품 수', countText: `${actorCountsMap.size}명`, checked: true },
                 { id: 'want', label: '보고 싶음 목록 보조 데이터', countText: `${LtxCard.getMergedWantSet().size}편`, checked: true },
@@ -912,6 +1030,7 @@ const LtxActor = (() => {
                 }
                 if (sel.has('nodata')) payload.noDataActors = Array.from(noDataCache);
                 if (sel.has('ignored')) payload.ignoredActors = Array.from(ignoredCache);
+                if (sel.has('favorites')) payload.favoriteActors = Array.from(favoriteJNames);
                 if (sel.has('extsites')) payload.extSites = extSites.slice(0, LtxCard.MAX_EXT_SITES);
                 if (sel.has('counts')) payload.actorCounts = Object.fromEntries(actorCountsMap.entries());
                 if (sel.has('want')) payload.wantCodes = Array.from(LtxCard.getMergedWantSet());
@@ -929,7 +1048,7 @@ const LtxActor = (() => {
     function openSelectiveRestoreModal(notifyFn) {
         LtxUtil.selectLocalFiles('.json,application/json', async (files) => {
             try {
-                const merged = { actors: {}, noData: new Set(), ignored: new Set(), sites: [], counts: {}, want: new Set(), userEdited: new Map(), items: new Map() };
+                const merged = { actors: {}, noData: new Set(), ignored: new Set(), favorites: new Set(), sites: [], counts: {}, want: new Set(), userEdited: new Map(), items: new Map() };
                 for (const file of files) {
                     const parsed = JSON.parse(await file.text());
                     if (!parsed || typeof parsed !== 'object') continue;
@@ -943,7 +1062,7 @@ const LtxActor = (() => {
                     }
                     const src = (parsed.actors && typeof parsed.actors === 'object') ? parsed.actors
                         : (parsed.actorName && typeof parsed.actorName === 'object') ? parsed.actorName
-                            : (!parsed.items && !parsed.extSites && !parsed.noDataActors && !parsed.userEditedItems ? parsed : {});
+                            : (!parsed.items && !parsed.extSites && !parsed.noDataActors && !parsed.ignoredActors && !parsed.favoriteActors && !parsed.userEditedItems ? parsed : {});
                     for (const [k, v] of Object.entries(src)) {
                         if (!v || typeof v !== 'object') continue;
                         const jName = String(v.jName || k || '').trim();
@@ -957,6 +1076,7 @@ const LtxActor = (() => {
                     }
                     if (Array.isArray(parsed.noDataActors)) parsed.noDataActors.forEach(n => { if (n) merged.noData.add(String(n).trim()); });
                     if (Array.isArray(parsed.ignoredActors)) parsed.ignoredActors.forEach(n => { if (n) merged.ignored.add(String(n).trim()); });
+                    if (Array.isArray(parsed.favoriteActors)) parsed.favoriteActors.forEach(n => { const clean = String(n || '').trim(); if (clean) merged.favorites.add(clean); });
                     if (Array.isArray(parsed.extSites)) merged.sites.push(...parsed.extSites);
                     if (parsed.actorCounts && typeof parsed.actorCounts === 'object') Object.assign(merged.counts, parsed.actorCounts);
                     if (Array.isArray(parsed.wantCodes)) parsed.wantCodes.forEach(c => { if (c) merged.want.add(LtxUtil.normalizeCode(c)); });
@@ -981,6 +1101,7 @@ const LtxActor = (() => {
                         { id: 'actors', label: '배우 캐시', countText: `${actorLen}명`, checked: actorLen > 0, disabled: actorLen === 0 },
                         { id: 'nodata', label: '알수없는 배우', countText: `${merged.noData.size}명`, checked: merged.noData.size > 0, disabled: merged.noData.size === 0 },
                         { id: 'ignored', label: '무시된 배우', countText: `${merged.ignored.size}명`, checked: merged.ignored.size > 0, disabled: merged.ignored.size === 0 },
+                        { id: 'favorites', label: '즐겨찾기 배우 캐시', countText: `${merged.favorites.size}명`, checked: merged.favorites.size > 0, disabled: merged.favorites.size === 0 },
                         { id: 'extsites', label: '외부 검색 사이트(extLink)', countText: `${merged.sites.length}개`, checked: merged.sites.length > 0, disabled: merged.sites.length === 0 },
                         { id: 'counts', label: '배우별 작품 수 캐시', countText: `${countLen}명`, checked: countLen > 0, disabled: countLen === 0 },
                         { id: 'want', label: '보고 싶음 목록 (찜)', countText: `${merged.want.size}편`, checked: merged.want.size > 0, disabled: merged.want.size === 0 },
@@ -1003,6 +1124,9 @@ const LtxActor = (() => {
                         if (sel.has('ignored')) {
                             for (const n of merged.ignored) if (!actorCache.has(n)) { ignoredCache.add(n); noDataCache.delete(n); }
                             saveIgnoredCache(); saveNoDataCache();
+                        }
+                        if (sel.has('favorites')) {
+                            setFavoriteJNames(new Set([...favoriteJNames, ...merged.favorites]));
                         }
                         if (sel.has('extsites')) LtxCard.mergeExtSites(merged.sites);
                         if (sel.has('counts')) {
@@ -1051,10 +1175,11 @@ const LtxActor = (() => {
             if (targets.has('nodata')) { LtxUtil.store.remove(NODATA_CACHE_KEY); noDataCache.clear(); }
             if (targets.has('ignored')) { LtxUtil.store.remove(IGNORED_CACHE_KEY); ignoredCache.clear(); }
             if (targets.has('counts')) { LtxUtil.store.remove(ACTOR_NAV_COUNT_CACHE_KEY); actorCountsMap.clear(); }
+            if (targets.has('favorites')) { LtxUtil.store.remove(FAVORITE_ACTORS_CACHE_KEY); favoriteJNames.clear(); }
             if (targets.has('extsites')) LtxCard.resetExtSites();
             if (targets.has('want')) LtxCard.resetExtraWant();
             if (targets.has('idb')) await LtxIDB.clearAll().catch(() => { });
-            if (targets.size === 7) {
+            if (targets.size === 8) {
                 LtxUtil.store.remove(SEARCH_INSERT_MODE_KEY);
                 pendingQueue.length = 0;
                 queuedSet.clear();
@@ -1075,7 +1200,7 @@ const LtxActor = (() => {
                 label: '전체 초기화',
                 async onClick() {
                     if (confirm('저장된 모든 로컬저장소 및 IndexedDB 데이터를 완전히 초기화하시겠습니까?')) {
-                        await executeReset(new Set(['actors', 'nodata', 'ignored', 'counts', 'extsites', 'want', 'idb']));
+                        await executeReset(new Set(['actors', 'nodata', 'ignored', 'counts', 'favorites', 'extsites', 'want', 'idb']));
                     }
                 }
             },
@@ -1084,6 +1209,7 @@ const LtxActor = (() => {
                 { id: 'nodata', label: '알수없는 배우', countText: `${noDataCache.size}명`, checked: false },
                 { id: 'ignored', label: '무시된 배우', countText: `${ignoredCache.size}명`, checked: false },
                 { id: 'counts', label: '배우별 작품 수', countText: `${actorCountsMap.size}명`, checked: false },
+                { id: 'favorites', label: '즐겨찾기 배우', countText: `${favoriteJNames.size}명`, checked: false },
                 { id: 'extsites', label: '외부 검색 사이트', countText: `${LtxCard.getExtSites().length}개`, checked: false },
                 { id: 'want', label: '보고 싶음 목록 보조 데이터', countText: `${LtxCard.getExtraWantSet().size}편`, checked: false },
                 { id: 'idb', label: '모든 작품 데이터', countText: `${LtxIDB.items.size}편`, checked: false }
@@ -1105,6 +1231,7 @@ const LtxActor = (() => {
         noDataCache,
         ignoredCache,
         actorCountsMap,
+        favoriteJNames,
         ACTOR_SPAN_SELECTOR,
         getSearchInsertMode,
         setSearchInsertMode,
@@ -1117,6 +1244,8 @@ const LtxActor = (() => {
         updateQueueIndicator,
         refreshAllDomActorSpans,
         refreshAllTagNames,
+        syncFavoriteActorsFromPanel,
+        ensureActorPanelObserver,
         enqueueLookup,
         bindActorSpan,
         batchLookupUnfetched,

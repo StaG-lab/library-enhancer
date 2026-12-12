@@ -137,6 +137,8 @@ function runEnhancements() {
     LtxCard.syncActorPanelUserActors();
     document.querySelectorAll('article.card').forEach(LtxCard.modifyCard);
     document.querySelectorAll(LtxActor.ACTOR_SPAN_SELECTOR).forEach(LtxActor.bindActorSpan);
+    LtxActor.ensureActorPanelObserver?.();
+    LtxActor.syncFavoriteActorsFromPanel?.();
     LtxActor.refreshAllTagNames();
     LtxCard.syncBarStatsAndActions(flashStatus);
     LtxCard.syncHeaderWantCounter();

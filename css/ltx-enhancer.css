@@ -168,6 +168,13 @@
     font-weight: 700;
 }
 
+/* 즐겨찾기한 배우의 .tag-name 색상 강조 (대표 이름 강조보다 우선) */
+.tag-name.ltx-fav-tag-highlight,
+.tag-name.ltx-rep-tag-highlight.ltx-fav-tag-highlight {
+    color: #facc15 !important;
+    font-weight: 700;
+}
+
 /* 같은 카드(.who) 내 동일 대표이름 중복 태그 숨김 */
 .ltx-rep-tag-hidden {
     display: none !important;
