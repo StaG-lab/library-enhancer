@@ -737,13 +737,6 @@ const LtxModal = (() => {
         return /<title>\s*Just a moment\.\.\.\s*<\/title>|challenges\.cloudflare\.com|cf-turnstile|_cf_chl_opt|__cf_chl_rt_tk|cf-browser-verification|g-recaptcha|h-captcha|verify you are human/i.test(html);
     }
 
-    function isChallengeDom(doc) {
-        if (!doc) return false;
-        const title = (doc.title || '').trim();
-        if (/^Just a moment\.\.\.$/i.test(title)) return true;
-        return !!doc.querySelector('iframe[src*="challenges.cloudflare.com"], #challenge-form, .cf-turnstile, #turnstile-wrapper, .g-recaptcha, .h-captcha');
-    }
-
     // 응답 검사: 챌린지 차단 / 3xx Location 헤더 / 메타·JS 리다이렉트 추출
     function inspectResponse(r, url) {
         const html = typeof r?.responseText === 'string' ? r.responseText : '';
@@ -973,8 +966,8 @@ const LtxModal = (() => {
         let done = false;
         let obs = null;
         let pollTimer = null;
-        let networkIdleTimer = null;
         let pendingRequests = 0;
+        let networkBlockedSince = null;
         const originalFetch = window.fetch;
         const originalXhrOpen = XMLHttpRequest.prototype.open;
         const originalXhrSend = XMLHttpRequest.prototype.send;
@@ -982,7 +975,6 @@ const LtxModal = (() => {
         const cleanup = () => {
             if (obs) { obs.disconnect(); obs = null; }
             if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
-            if (networkIdleTimer) { clearTimeout(networkIdleTimer); networkIdleTimer = null; }
             // fetch/XHR 훅 복원
             window.fetch = originalFetch;
             XMLHttpRequest.prototype.open = originalXhrOpen;
@@ -1007,12 +999,10 @@ const LtxModal = (() => {
             return originalXhrSend.apply(this, args);
         };
 
+        const NETWORK_BLOCKED_GRACE_MS = 5000;
         const tryExtract = () => {
             if (done) return;
-            // DOMContentLoaded 이상 + 네트워크 유휴 + 챌린지 페이지 아님
             if (document.readyState === 'loading') return;
-            if (isChallengeDom(document)) return;
-            if (pendingRequests > 0) return; // 진행 중인 요청 있으면 대기
 
             const currentJob = gmGetJson(POPUP_SCRAPE_JOB_KEY, null);
             if (!currentJob || currentJob.jobId !== job.jobId) {
@@ -1021,20 +1011,31 @@ const LtxModal = (() => {
                 return;
             }
 
+            // 챌린지 DOM 마커보다 실제 추출 데이터 존재를 우선한다.
+            // (본문과 함께 실린 captcha 위젯만으로 영구 대기하던 오탐 방지.
+            //  실제 챌린지 페이지는 selector가 일치하지 않아 자연히 대기 상태가 유지된다.)
             const extracted = extractBySelectors(document, currentJob.selectors, location.href);
-            // 유의미한 데이터가 있는지 검증 (빈 문자열만 있는 필드 제외)
-            if (hasScrapeData(extracted)) {
-                done = true;
-                cleanup();
-                gmSetJson(POPUP_SCRAPE_RES_KEY, {
-                    jobId: currentJob.jobId,
-                    finalUrl: location.href,
-                    extracted,
-                    ts: Date.now()
-                });
-                gmDelKey(POPUP_SCRAPE_JOB_KEY);
+            if (!hasScrapeData(extracted)) {
+                networkBlockedSince = null;
                 return;
             }
+            if (pendingRequests > 0) {
+                const now = Date.now();
+                if (networkBlockedSince === null) networkBlockedSince = now;
+                // 진행 중인 요청이 있으면 유휴해질 때까지 대기하되,
+                // 롱폴링 등으로 계속 막히면 grace 경과 후 데이터가 있는 대로 채택한다.
+                if (now - networkBlockedSince < NETWORK_BLOCKED_GRACE_MS) return;
+            }
+            networkBlockedSince = null;
+            done = true;
+            cleanup();
+            gmSetJson(POPUP_SCRAPE_RES_KEY, {
+                jobId: currentJob.jobId,
+                finalUrl: location.href,
+                extracted,
+                ts: Date.now()
+            });
+            gmDelKey(POPUP_SCRAPE_JOB_KEY);
         };
 
         const beginWatching = () => {
@@ -1145,6 +1146,47 @@ const LtxModal = (() => {
             }
         }
         return filledCount;
+    }
+
+    // 이미지 실제 크기 로드 (실패/시간 초과 시 null)
+    function loadImageNaturalSize(url, timeoutMs = 8000) {
+        return new Promise(resolve => {
+            const img = new Image();
+            let settled = false;
+            const finish = (size) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                img.onload = img.onerror = null;
+                resolve(size);
+            };
+            const timer = setTimeout(() => finish(null), timeoutMs);
+            img.onload = () => finish({ width: img.naturalWidth || 0, height: img.naturalHeight || 0 });
+            img.onerror = () => finish(null);
+            img.src = url;
+        });
+    }
+
+    // 표지 URL이 ps.jpg로 끝나면 pl.jpg 버전과 크기를 비교해 더 클 때만 교체한다.
+    async function upgradeCoverInputToHigherRes(coverInput) {
+        const originalUrl = (coverInput.value || '').trim();
+        if (!/^https?:\/\//i.test(originalUrl)) return;
+        if (!/ps\.jpe?g(?:[?#].*)?$/i.test(originalUrl)) return;
+        const plUrl = originalUrl.replace(/ps(\.jpe?g(?:[?#].*)?)$/i, 'pl$1');
+        if (plUrl === originalUrl) return;
+        const [psSize, plSize] = await Promise.all([
+            loadImageNaturalSize(originalUrl),
+            loadImageNaturalSize(plUrl)
+        ]);
+        if (!coverInput.isConnected) return;
+        // 로딩 중 사용자가 직접 입력한 값을 덮어쓰지 않는다.
+        if ((coverInput.value || '').trim() !== originalUrl) return;
+        const psArea = psSize ? psSize.width * psSize.height : 0;
+        const plArea = plSize ? plSize.width * plSize.height : 0;
+        if (plArea > psArea) {
+            coverInput.value = plUrl;
+            coverInput.dispatchEvent(new Event('input', { bubbles: true }));
+        }
     }
 
     // 스크랩 후 패널 자동 입력 (1차 백그라운드 요청 -> 차단/빈결과 시 팝업 DOM 브리지 폴백)
@@ -1739,6 +1781,7 @@ const LtxModal = (() => {
             coverPreview.addEventListener('error', () => { coverPreview.style.display = 'none'; });
             coverInput.addEventListener('input', syncCoverPreview);
             syncCoverPreview();
+            upgradeCoverInputToHigherRes(coverInput);
 
             // 배우 캐시 자동완성
             const actorsInput = panel.querySelector('.edit-actors');
