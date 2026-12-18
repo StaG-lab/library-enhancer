@@ -1577,3 +1577,9 @@ dialog.viewer[data-ltx-user-viewer="true"] p b {
     gap: 8px;
     flex-wrap: wrap;
 }
+
+/* 즐겨찾기 배우 이름(span.name) 노란색 강조 */
+div.fav-list button > span.name {
+    color: #facc15 !important;
+    font-weight: 700;
+}
