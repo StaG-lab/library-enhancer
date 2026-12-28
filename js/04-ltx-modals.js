@@ -2627,21 +2627,77 @@ const LtxModal = (() => {
 
         const actorsBox = modal.querySelector('.ltx-item-edit-actors');
 
-        // 로컬에 저장된 링크를 모두 수집 (userEdited 우선, IDB 원본 포함·중복 제거)
+        // 로컬에 저장된 링크를 모두 수집 (userEdited + IDB 원본 + DOM 카드/상세 링크 포함·중복 제거)
         function collectLinkLines() {
+            const normCode = LtxUtil.normalizeCode(rawCode);
             const entry = (typeof LtxIDB.getUserEditedEntryFor === 'function') ? LtxIDB.getUserEditedEntryFor(rawCode) : null;
-            const sources = [entry?.link, entry?.links, item?.link, item?.links];
-            const lines = [];
-            const seen = new Set();
-            for (const src of sources) {
-                const values = Array.isArray(src) ? src : (src == null ? [] : [src]);
-                for (const v of values) {
-                    const parts = String(v || '').split(/\r?\n|(?=magnet:|ed2k:\/\/)/i).map(s => s.trim()).filter(Boolean);
-                    for (const p of parts) {
-                        if (!seen.has(p)) { seen.add(p); lines.push(p); }
-                    }
+
+            let rawIdbItem = (typeof LtxIDB !== 'undefined' && LtxIDB.items) ? (LtxIDB.items.get(rawCode) || LtxIDB.items.get(normCode) || null) : null;
+            if (!rawIdbItem && typeof LtxIDB !== 'undefined' && LtxIDB.items) {
+                for (const [k, v] of LtxIDB.items.entries()) {
+                    if (LtxUtil.normalizeCode(k) === normCode) { rawIdbItem = v; break; }
                 }
             }
+
+            const domLinks = [];
+            document.querySelectorAll('article.card').forEach(card => {
+                if (LtxUtil.normalizeCode(card.dataset.code || '') !== normCode) return;
+                card.querySelectorAll('.copy-btn').forEach(btn => {
+                    const t = (btn.getAttribute('title') || btn.dataset?.link || '').trim();
+                    if (/^(?:magnet:|ed2k:\/\/|https?:\/\/)/i.test(t)) domLinks.push(t);
+                });
+                card.querySelectorAll('a[href^="magnet:"], a[href^="ed2k://"]').forEach(a => {
+                    const href = (a.getAttribute('href') || '').trim();
+                    if (href) domLinks.push(href);
+                });
+            });
+            if (/^\/movie\//i.test(location.pathname)) {
+                const pathCode = LtxUtil.normalizeCode(decodeURIComponent(location.pathname.replace(/^\/movie\//i, '').split(/[/?#]/)[0] || ''));
+                if (pathCode === normCode) {
+                    const mainEl = document.querySelector('main') || document.body;
+                    mainEl?.querySelectorAll('.copy-btn, .ltx-local-link-copy').forEach(btn => {
+                        const t = (btn.getAttribute('title') || btn.dataset?.link || '').trim();
+                        if (/^(?:magnet:|ed2k:\/\/|https?:\/\/)/i.test(t)) domLinks.push(t);
+                    });
+                    mainEl?.querySelectorAll('a[href^="magnet:"], a[href^="ed2k://"]').forEach(a => {
+                        const href = (a.getAttribute('href') || '').trim();
+                        if (href) domLinks.push(href);
+                    });
+                }
+            }
+
+            const extractFromObj = (obj) => {
+                if (!obj || typeof obj !== 'object') return [];
+                return [obj.link, obj.links, obj.magnet, obj.magnets, obj.ed2k, obj.ed2ks, obj.download, obj.downloads, obj.files, obj.torrents, obj.sources];
+            };
+            const sources = [
+                ...extractFromObj(entry),
+                ...extractFromObj(rawIdbItem),
+                ...extractFromObj(item),
+                domLinks
+            ];
+
+            const lines = [];
+            const seen = new Set();
+            const pushValue = (val) => {
+                if (val == null) return;
+                if (Array.isArray(val)) {
+                    val.forEach(pushValue);
+                    return;
+                }
+                if (typeof val === 'object') {
+                    pushValue(val.link || val.url || val.magnet || val.ed2k || val.href || '');
+                    return;
+                }
+                const parts = String(val || '')
+                    .split(/\r?\n|\s+(?=(?:magnet:|ed2k:\/\/|https?:\/\/))|(?=(?:magnet:|ed2k:\/\/))/i)
+                    .map(s => s.replace(/^[,;\s]+|[,;\s]+$/g, '').trim())
+                    .filter(Boolean);
+                for (const p of parts) {
+                    if (!seen.has(p)) { seen.add(p); lines.push(p); }
+                }
+            };
+            for (const src of sources) pushValue(src);
             return lines;
         }
         const initialLinkLines = collectLinkLines();

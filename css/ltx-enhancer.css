@@ -1588,6 +1588,30 @@ div.fav-list button>span.name.ltx-local-fav-name {
     font-weight: 700;
 }
 
+/* 즐겨찾기 버튼(.fav-btn, .tag-fav) 활성 상태 시각 표시 */
+button.fav-btn.on,
+button.fav-btn.ltx-fav-on,
+button.fav-btn[aria-pressed="true"] {
+    color: #facc15 !important;
+    border-color: rgba(250, 204, 21, 0.65) !important;
+    background: rgba(250, 204, 21, 0.14) !important;
+}
+
+button.tag-fav.on,
+button.tag-fav.ltx-fav-on,
+button.tag-fav[aria-pressed="true"] {
+    color: #facc15 !important;
+}
+
+button.fav-btn.on svg,
+button.fav-btn.ltx-fav-on svg,
+button.fav-btn[aria-pressed="true"] svg,
+button.tag-fav.on svg,
+button.tag-fav.ltx-fav-on svg,
+button.tag-fav[aria-pressed="true"] svg {
+    fill: currentColor !important;
+}
+
 /* 카드 로컬 데이터 편집 버튼 */
 .ltx-item-edit-btn {
     position: absolute;

@@ -475,9 +475,65 @@ const LtxCard = (() => {
         });
     }
 
+    function syncDomLinksToIdb(code, rootEl) {
+        if (!code || !rootEl || typeof LtxIDB === 'undefined' || !LtxIDB.items) return;
+        const found = [];
+        const seen = new Set();
+        const addLink = (val) => {
+            const parts = String(val || '')
+                .split(/\r?\n|\s+(?=(?:magnet:|ed2k:\/\/|https?:\/\/))|(?=(?:magnet:|ed2k:\/\/))/i)
+                .map(s => s.trim())
+                .filter(Boolean);
+            for (const p of parts) {
+                if (/^(?:magnet:|ed2k:\/\/)/i.test(p) && !seen.has(p)) {
+                    seen.add(p);
+                    found.push(p);
+                }
+            }
+        };
+        rootEl.querySelectorAll('.copy-btn:not([data-ltx-user-patched="link"])').forEach(btn => {
+            addLink(btn.getAttribute('title') || btn.dataset?.link || '');
+        });
+        rootEl.querySelectorAll('a[href^="magnet:"], a[href^="ed2k://"]').forEach(a => {
+            addLink(a.getAttribute('href') || '');
+        });
+        if (found.length === 0) return;
+
+        const norm = LtxUtil.normalizeCode(code);
+        let targetKey = code;
+        let existing = LtxIDB.items.get(code) || LtxIDB.items.get(norm) || null;
+        if (!existing) {
+            for (const [k, v] of LtxIDB.items.entries()) {
+                if (LtxUtil.normalizeCode(k) === norm) {
+                    targetKey = k;
+                    existing = v;
+                    break;
+                }
+            }
+        }
+        const prevLinks = String(existing?.link || '')
+            .split(/\r?\n/)
+            .map(s => s.trim())
+            .filter(Boolean);
+        const prevSet = new Set(prevLinks);
+        const added = found.filter(l => !prevSet.has(l));
+        if (added.length === 0 && existing) return;
+
+        const merged = [...prevLinks, ...added];
+        const nextItem = {
+            ...(existing || { code: targetKey }),
+            code: existing?.code || targetKey,
+            link: merged.join('\n'),
+            links: merged
+        };
+        LtxIDB.items.set(nextItem.code, nextItem);
+        LtxIDB.queueUpsert(nextItem);
+    }
+
     function modifyCard(card) {
         if (!card.dataset.code) return;
         captureCardScopeAttr(card);
+        syncDomLinksToIdb(card.dataset.code.trim(), card);
         applyUserDataToCard(card);
         ensureCardEditButton(card);
         ensureCardClickNavigation(card);
@@ -1573,6 +1629,7 @@ const LtxCard = (() => {
         }
 
         const local = getLocalItemForCode(code);
+        syncDomLinksToIdb(code, main);
         if (!local) return;
         const sig = [local.title || '', local.date || '', local.maker || '', (local.actors || []).join(','), (local.genres || []).join(','), local.link || '', local.cover || ''].join('\0');
         if (main.dataset.ltxMovieSig === sig && main.querySelector('.ltx-movie-edit-btn')) {

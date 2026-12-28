@@ -7,10 +7,44 @@ const decoder = new TextDecoder('utf-8', { fatal: true });
 let baseMetadata = null;
 let latestTotal = 0;
 
+function extractLinkLinesFromObject(obj) {
+    if (!obj || typeof obj !== 'object') return [];
+    const candidates = [
+        obj.link, obj.links, obj.magnet, obj.magnets,
+        obj.ed2k, obj.ed2ks, obj.download, obj.downloads,
+        obj.torrents, obj.files, obj.sources
+    ];
+    const out = [];
+    const seen = new Set();
+    const pushVal = (val) => {
+        if (val == null) return;
+        if (Array.isArray(val)) {
+            val.forEach(pushVal);
+            return;
+        }
+        if (typeof val === 'object') {
+            pushVal(val.link || val.url || val.magnet || val.ed2k || val.href || '');
+            return;
+        }
+        const parts = String(val)
+            .split(/\r?\n|\s+(?=(?:magnet:|ed2k:\/\/|https?:\/\/))|(?=(?:magnet:|ed2k:\/\/))/i)
+            .map(s => s.replace(/^[,;\s]+|[,;\s]+$/g, '').trim())
+            .filter(Boolean);
+        for (const p of parts) {
+            if (!seen.has(p)) {
+                seen.add(p);
+                out.push(p);
+            }
+        }
+    };
+    candidates.forEach(pushVal);
+    return out;
+}
+
 function mergeResponseData(jsonData) {
     if (!jsonData || typeof jsonData !== 'object') return;
     if (!baseMetadata || jsonData.metadataIncluded !== false) {
-        const { items, ...rest } = jsonData;
+        const { items, item, ...rest } = jsonData;
         baseMetadata = { ...baseMetadata, ...rest };
     }
     if (jsonData.genres || jsonData.genreMap || jsonData.genreList) {
@@ -20,8 +54,18 @@ function mergeResponseData(jsonData) {
     if (typeof jsonData.total === 'number') latestTotal = Math.max(latestTotal, jsonData.total);
     if (typeof jsonData.catalogTotal === 'number') latestTotal = Math.max(latestTotal, jsonData.catalogTotal);
 
-    if (Array.isArray(jsonData.items)) {
-        for (const rawItem of jsonData.items) {
+    const rawItems = Array.isArray(jsonData.items)
+        ? jsonData.items
+        : Array.isArray(jsonData.data?.items)
+            ? jsonData.data.items
+            : (jsonData.item && jsonData.item.code)
+                ? [jsonData.item]
+                : (jsonData.data?.item && jsonData.data.item.code)
+                    ? [jsonData.data.item]
+                    : (jsonData.code ? [jsonData] : []);
+
+    if (rawItems.length > 0) {
+        for (const rawItem of rawItems) {
             if (!rawItem || !rawItem.code) continue;
             const code = String(rawItem.code).trim();
             const prev = LtxIDB.items.get(code) || {};
@@ -33,6 +77,21 @@ function mergeResponseData(jsonData) {
                 if (Array.isArray(v) && v.length === 0 && Array.isArray(prev[k]) && prev[k].length > 0) continue;
                 itemObj[k] = v;
             }
+
+            // 다양한 링크 필드(link, links, magnet, ed2k 등)와 기존 링크를 병합해 누락 방지
+            const mergedLinks = [];
+            const seenLinks = new Set();
+            for (const l of [...extractLinkLinesFromObject(rawItem), ...extractLinkLinesFromObject(prev)]) {
+                if (!seenLinks.has(l)) {
+                    seenLinks.add(l);
+                    mergedLinks.push(l);
+                }
+            }
+            if (mergedLinks.length > 0) {
+                itemObj.link = mergedLinks.join('\n');
+                itemObj.links = mergedLinks;
+            }
+
             itemObj.code = code;
             Object.assign(itemObj, LtxIDB.applyUserEditedToItem(itemObj));
             LtxIDB.items.set(code, itemObj);
@@ -118,14 +177,14 @@ if (IS_LTX_HOST) {
         try {
             if (algorithm && algorithm.additionalData) {
                 const aad = JSON.parse(decoder.decode(algorithm.additionalData));
-                if (Array.isArray(aad) && aad[0] === PREFIX && aad[4] && aad[4].startsWith('/api/items')) {
+                if (Array.isArray(aad) && aad[0] === PREFIX && aad[4] && aad[4].startsWith('/api/')) {
                     let plainBuffer = decryptedBuffer.slice(0);
                     if (aad[6] === 'gzip') {
                         const stream = new Blob([plainBuffer]).stream().pipeThrough(new DecompressionStream('gzip'));
                         plainBuffer = await new Response(stream).arrayBuffer();
                     }
                     const parsed = JSON.parse(decoder.decode(plainBuffer));
-                    if (IS_BG_SYNC_FRAME) {
+                    if (IS_BG_SYNC_FRAME && aad[4].startsWith('/api/items')) {
                         if (bgSyncChannel && typeof bgSyncChannel._clearNavFallback === 'function') bgSyncChannel._clearNavFallback();
                         const payload = {
                             type: 'LTX_API_ITEMS_SYNC',
@@ -136,7 +195,7 @@ if (IS_LTX_HOST) {
                         const syncTarget = (window.opener && !window.opener.closed) ? window.opener : (window.self !== window.top ? window.top : null);
                         if (syncTarget) syncTarget.postMessage(payload, location.origin);
                         postBgDomCoverIfNeeded(payload.items);
-                    } else {
+                    } else if (!IS_BG_SYNC_FRAME) {
                         mergeResponseData(parsed);
                     }
                 }
@@ -144,6 +203,29 @@ if (IS_LTX_HOST) {
         } catch (e) { }
         return decryptedBuffer;
     };
+
+    // 비암호화 JSON API 응답(/api/*)에서도 작품/링크 데이터를 비동기 수집
+    if (!IS_BG_SYNC_FRAME && typeof window.fetch === 'function') {
+        const origFetch = window.fetch.bind(window);
+        window.fetch = async function (...args) {
+            const res = await origFetch(...args);
+            try {
+                const reqUrl = typeof args[0] === 'string' ? args[0] : (args[0]?.url || '');
+                const parsedUrl = reqUrl ? new URL(reqUrl, location.origin) : null;
+                if (parsedUrl && parsedUrl.origin === location.origin && parsedUrl.pathname.startsWith('/api/')) {
+                    const ct = res.headers?.get?.('content-type') || '';
+                    if (/json/i.test(ct)) {
+                        res.clone().json().then(data => {
+                            if (data && typeof data === 'object' && (Array.isArray(data.items) || data.item?.code || data.data?.items || data.data?.item?.code || data.code)) {
+                                mergeResponseData(data);
+                            }
+                        }).catch(() => { });
+                    }
+                }
+            } catch (_) { }
+            return res;
+        };
+    }
 
     if (!IS_BG_SYNC_FRAME) {
         LtxIDB.loadAll(() => {

@@ -280,15 +280,21 @@ const LtxActor = (() => {
         if (tools) {
             const urlActor = new URLSearchParams(location.search).get('actor');
             if (urlActor && urlActor.trim()) return urlActor.trim();
-            const nameEl = tools.querySelector('span.name, span[lang]');
+            const nameEl = tools.querySelector('span.name, span[lang]')
+                || controlEl.closest?.('.bar')?.querySelector?.('span.name, span[lang], h1');
             const fromSpan = (nameEl?.dataset?.ltxJname || '').trim() || extractOriginalJNameFromSpan(nameEl);
             if (fromSpan) return fromSpan;
         }
 
         const tagBtn = controlEl.parentElement?.querySelector?.('.tag-name')
-            || controlEl.closest?.('.tag')?.querySelector?.('.tag-name');
-        const tagJName = (tagBtn?.dataset?.ltxJname || tagBtn?.getAttribute?.('title') || '').trim();
-        if (tagJName && controlEl.closest?.('article.card, .who, .tag')) return tagJName;
+            || controlEl.closest?.('.tag, span')?.querySelector?.('.tag-name');
+        const tagJName = (
+            tagBtn?.dataset?.ltxJname
+            || tagBtn?.getAttribute?.('title')
+            || tagBtn?.textContent
+            || ''
+        ).trim();
+        if (tagJName && controlEl.closest?.('article.card, .who, .tag, span')) return tagJName;
 
         const row = controlEl.closest?.('button, .actor, li, article.card, div');
         const nameSpan = row?.querySelector?.('span.name');
@@ -305,11 +311,17 @@ const LtxActor = (() => {
             if (!jName) return;
             const on = favoriteJNames.has(jName);
             el.classList.toggle('on', on);
+            el.classList.toggle('ltx-fav-on', on);
             el.setAttribute('aria-pressed', String(on));
+            if (el.classList.contains('fav-btn') || el.classList.contains('tag-fav')) {
+                el.setAttribute('title', on ? '즐겨찾기 해제' : '즐겨찾기');
+            }
             const svg = el.querySelector?.('svg');
             if (svg) {
                 svg.setAttribute('fill', on ? 'currentColor' : 'none');
-                svg.querySelectorAll?.('use').forEach(use => use.setAttribute('fill', on ? 'currentColor' : 'none'));
+                svg.querySelectorAll?.('use, path, polygon, circle').forEach(node => {
+                    node.setAttribute('fill', on ? 'currentColor' : 'none');
+                });
             }
         });
     }
@@ -1009,8 +1021,16 @@ const LtxActor = (() => {
             return;
         }
 
-        const favHead = panel.querySelector('.fav-head');
-        const win = panel.querySelector('.virtual-window') || panel.querySelector('nav');
+        // 즐겨찾기 해제된 로컬 행 제거
+        panel.querySelectorAll('[data-ltx-local-fav="true"]').forEach(el => {
+            const j = (el.dataset.ltxFavJname || '').trim() || panelSpanJName(el.querySelector('span.name'));
+            if (!j || !favoriteJNames.has(j)) el.remove();
+        });
+
+        const favHead = favToggle?.closest('#actor-panel > nav > div > div > div')
+            || favToggle?.parentElement
+            || panel.querySelector('.fav-head');
+        const win = favHead?.parentElement || panel.querySelector('.virtual-window') || panel.querySelector('nav');
         if (!favHead || !win) return;
 
         const countEl = panel.querySelector('.fav-count');
@@ -1021,18 +1041,43 @@ const LtxActor = (() => {
             }
         }
 
-        const renderedNames = new Set();
-        panel.querySelectorAll('span.name').forEach(sp => { const j = panelSpanJName(sp); if (j) renderedNames.add(j); });
-        const missing = [...favoriteJNames].filter(n => !renderedNames.has(n));
+        // 일반 목록이 아닌 즐겨찾기 영역에 이미 렌더된 배우만 수집
+        const renderedFavNames = new Set();
+        panel.querySelectorAll('.fav-list span.name, [data-ltx-local-fav="true"] span.name').forEach(sp => {
+            const j = panelSpanJName(sp);
+            if (j) renderedFavNames.add(j);
+        });
+        let sib = favHead.nextElementSibling;
+        while (sib && sib.tagName === 'BUTTON') {
+            if (sib.dataset.ltxLocalFav === 'true') {
+                sib = sib.nextElementSibling;
+                continue;
+            }
+            const styleAttr = sib.getAttribute('style') || '';
+            if (/translateY|top\s*:/i.test(styleAttr)) break;
+            if (!sib.querySelector('.star.on')) break;
+            const j = panelSpanJName(sib.querySelector('span.name'));
+            if (j) renderedFavNames.add(j);
+            sib = sib.nextElementSibling;
+        }
+
+        const missing = [...favoriteJNames].filter(n => !renderedFavNames.has(n));
         if (missing.length === 0) return;
 
         const template = win.querySelector('button.actor .star.on, .actor .star.on')?.closest('button, .actor')
-            || win.querySelector('button.actor');
+            || win.querySelector('button.actor')
+            || Array.from(win.children).find(el => el.tagName === 'BUTTON' && !el.classList.contains('fav-toggle') && el.querySelector('span.name'))
+            || Array.from(panel.querySelectorAll('button')).find(el => !el.classList.contains('fav-toggle') && !el.closest('.fav-head') && el.querySelector('span.name'));
         if (!template) return;
         for (const jName of missing) {
             const row = template.cloneNode(true);
             row.dataset.ltxLocalFav = 'true';
+            row.dataset.ltxFavJname = jName;
             row.classList.remove('on', 'active', 'selected');
+            row.style.position = '';
+            row.style.top = '';
+            row.style.left = '';
+            row.style.transform = '';
             const nameSpan = row.querySelector('span.name');
             if (nameSpan) {
                 nameSpan.textContent = jName;
@@ -1071,7 +1116,8 @@ const LtxActor = (() => {
         });
         panel.querySelectorAll('.star.on').forEach(star => {
             const row = star.closest('button, .actor, li');
-            const sp = row?.querySelector?.('span.name');
+            if (!row || row.dataset?.ltxLocalFav === 'true') return;
+            const sp = row.querySelector?.('span.name');
             const j = panelSpanJName(sp);
             if (j) collected.add(j);
         });
@@ -1493,9 +1539,10 @@ const LtxActor = (() => {
     }
 
     /* ------------------------------------------------------------------ *
-     * 모듈 초기화 시 큐 배지 토글 바인딩                                 *
+     * 모듈 초기화 시 큐 배지 토글 및 즐겨찾기 인터셉트 바인딩             *
      * ------------------------------------------------------------------ */
     bindQueueBadgeToggle();
+    installFavoriteStarIntercept();
 
     return {
         actorCache,
