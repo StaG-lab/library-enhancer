@@ -42,14 +42,14 @@ const LtxModal = (() => {
         }
     }
 
-    // 1. AVDBS 배우 캐시 / 스킵 / 무시 3탭 통합 관리 모달
+    // 1. 배우 캐시 / 스킵 / 무시 3탭 통합 관리 모달
     function openActorManagerModal(defaultTab = 'cached') {
         const PAGE_SIZE = 50;
         let currentTab = defaultTab, rawQuery = '', filterRep = '', sortMode = 'name', page = 1, sliceLimit = PAGE_SIZE;
         const selected = new Set();
 
         const { backdrop, modal } = LtxUI.createModal({
-            title: 'AVDBS 배우 캐시 및 스킵·무시 목록 관리',
+            title: '배우 캐시 및 스킵·무시 목록 관리',
             fixedHeight: true,
             innerHtml: `
                 <div class="ltx-modal-tabs">
@@ -338,7 +338,7 @@ const LtxModal = (() => {
                     row.innerHTML = `
                         <input type="checkbox" class="ltx-row-select-chk" data-jname="${LtxUtil.escapeHtml(item.jName)}" ${selected.has(item.jName) ? 'checked' : ''} />
                         <div class="ltx-actor-name-cell">
-                            <div class="ltx-actor-jname ${rep ? 'has-rep' : ''} ${rep && item.jName === rep ? 'is-rep-self' : ''}" title="${LtxUtil.escapeHtml(item.jName)}">${LtxUtil.escapeHtml(item.jName)}</div>
+                            <input type="text" class="ltx-actor-input jname" value="${LtxUtil.escapeHtml(item.jName)}" title="일본어 이름 (수정 가능)" placeholder="일본어명 (jName)" />
                             ${rep ? `<button type="button" class="ltx-actor-rep-tag">↳ ${LtxUtil.escapeHtml(rep)}</button>` : ''}
                         </div>
                         <input type="text" class="ltx-actor-input kname" value="${LtxUtil.escapeHtml(item.kName || '')}" placeholder="한글명" />
@@ -354,6 +354,15 @@ const LtxModal = (() => {
                     const repBtn = row.querySelector('.ltx-actor-rep-tag');
                     if (repBtn) { const tRep = rep; repBtn.addEventListener('click', () => toggleRepFilter(tRep)); }
                     row.querySelector('.save').addEventListener('click', () => {
+                        const newJ = row.querySelector('.jname').value.trim();
+                        if (!newJ) { alert('일본어명을 입력해 주세요.'); return; }
+                        if (newJ !== item.jName) {
+                            if (LtxActor.actorCache.has(newJ)) { alert('이미 존재하는 일본어 이름입니다.'); return; }
+                            if (!LtxActor.renameActor(item.jName, newJ)) { alert('일본어 이름 변경에 실패했습니다.'); return; }
+                            selected.delete(item.jName);
+                            selected.add(newJ);
+                            item.jName = newJ;
+                        }
                         const k = row.querySelector('.kname').value.trim(), en = row.querySelector('.ename').value.trim(), r = row.querySelector('.repname').value.trim();
                         LtxActor.actorCache.set(item.jName, { jName: item.jName, kName: k || item.jName, eName: en, repName: r, updatedAt: Date.now() });
                         LtxActor.saveActorCache();
@@ -386,7 +395,7 @@ const LtxModal = (() => {
                         <input type="checkbox" class="ltx-row-select-chk" data-jname="${LtxUtil.escapeHtml(jName)}" ${selected.has(jName) ? 'checked' : ''} />
                         <div class="ltx-actor-name-cell">
                             <div class="ltx-actor-jname-line">
-                                <div class="ltx-actor-jname" title="${LtxUtil.escapeHtml(jName)}">${LtxUtil.escapeHtml(jName)}</div>
+                                <input type="text" class="ltx-actor-input jname" value="${LtxUtil.escapeHtml(jName)}" title="${LtxUtil.escapeHtml(jName)}" placeholder="일본어명 (jName)" />
                                 <button type="button" class="ltx-avbase-link-btn" title="좌클릭: extLink 사이트 선택 팝업 | 휠클릭: 이름 복사 + Google 번역 새 탭">
                                     <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                         <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
@@ -459,13 +468,21 @@ const LtxModal = (() => {
 
                     row.querySelector('.ltx-row-select-chk').addEventListener('change', (e) => { e.target.checked ? selected.add(jName) : selected.delete(jName); updateSelUI(); });
                     row.querySelector('.save').addEventListener('click', () => {
+                        const newJ = row.querySelector('.jname').value.trim();
+                        if (!newJ) { alert('일본어명을 입력해 주세요.'); return; }
                         const k = row.querySelector('.kname').value.trim(), en = row.querySelector('.ename').value.trim(), r = row.querySelector('.repname').value.trim();
-                        if (!k && !en && !r) return;
-                        LtxActor.actorCache.set(jName, { jName, kName: k || jName, eName: en, repName: r, updatedAt: Date.now() });
-                        LtxActor.noDataCache.delete(jName);
+                        if (!k && !en && !r && newJ === jName) return;
+                        if (newJ !== jName) {
+                            if (LtxActor.actorCache.has(newJ) && !LtxActor.actorCache.has(jName)) { alert('이미 존재하는 일본어 이름입니다.'); return; }
+                            LtxActor.renameActor(jName, newJ);
+                            selected.delete(jName);
+                            selected.add(newJ);
+                        }
+                        LtxActor.actorCache.set(newJ, { jName: newJ, kName: k || newJ, eName: en, repName: r, updatedAt: Date.now() });
+                        LtxActor.noDataCache.delete(newJ);
                         LtxActor.saveActorCache();
                         LtxActor.saveNoDataCache();
-                        LtxActor.refreshAllDomActorSpans(jName);
+                        LtxActor.refreshAllDomActorSpans(newJ);
                         renderList();
                     });
                     row.querySelector('.refetch').addEventListener('click', () => { LtxActor.noDataCache.delete(jName); LtxActor.saveNoDataCache(); LtxActor.enqueueLookup(jName, true); renderList(); });
@@ -492,14 +509,22 @@ const LtxModal = (() => {
                     row.innerHTML = `
                         <div class="ltx-ignored-left">
                             <input type="checkbox" class="ltx-row-select-chk" data-jname="${LtxUtil.escapeHtml(jName)}" ${selected.has(jName) ? 'checked' : ''} />
-                            <div class="ltx-actor-jname ignored">${LtxUtil.escapeHtml(jName)}</div>
+                            <input type="text" class="ltx-actor-input jname" value="${LtxUtil.escapeHtml(jName)}" placeholder="일본어명 (jName)" />
                             <span class="ltx-koen-card-count">${LtxActor.actorCountsMap.get(jName) ?? 0}건</span>
                         </div>
                         <div class="ltx-row-actions"><button type="button" class="ltx-mini-btn refetch">재조회</button><button type="button" class="ltx-mini-btn save">무시 해제</button></div>
                     `;
                     row.querySelector('.ltx-row-select-chk').addEventListener('change', (e) => { e.target.checked ? selected.add(jName) : selected.delete(jName); updateSelUI(); });
-                    row.querySelector('.refetch').addEventListener('click', () => { LtxActor.ignoredCache.delete(jName); LtxActor.saveIgnoredCache(); LtxActor.enqueueLookup(jName, true); renderList(); });
-                    row.querySelector('.save').addEventListener('click', () => { LtxActor.ignoredCache.delete(jName); LtxActor.noDataCache.add(jName); LtxActor.saveIgnoredCache(); LtxActor.saveNoDataCache(); renderList(); });
+                    row.querySelector('.refetch').addEventListener('click', () => {
+                        const newJ = row.querySelector('.jname').value.trim() || jName;
+                        if (newJ !== jName) LtxActor.renameActor(jName, newJ);
+                        LtxActor.ignoredCache.delete(newJ); LtxActor.saveIgnoredCache(); LtxActor.enqueueLookup(newJ, true); renderList();
+                    });
+                    row.querySelector('.save').addEventListener('click', () => {
+                        const newJ = row.querySelector('.jname').value.trim() || jName;
+                        if (newJ !== jName) LtxActor.renameActor(jName, newJ);
+                        LtxActor.ignoredCache.delete(newJ); LtxActor.noDataCache.add(newJ); LtxActor.saveIgnoredCache(); LtxActor.saveNoDataCache(); renderList();
+                    });
                     frag.appendChild(row);
                 }
                 bodyEl.appendChild(frag);
@@ -2525,6 +2550,182 @@ const LtxModal = (() => {
         }
     }
 
+    function openItemEditModal(code, onSaved) {
+        const rawCode = String(code || '').trim();
+        if (!rawCode) return;
+        const local = (typeof LtxCard !== 'undefined' && LtxCard.getLocalItemForCode)
+            ? LtxCard.getLocalItemForCode(rawCode)
+            : null;
+        const item = local || { code: rawCode };
+
+        const { modal } = LtxUI.createModal({
+            title: `작품 로컬 데이터 편집: ${LtxUtil.escapeHtml(rawCode)}`,
+            narrow: true,
+            innerHtml: `
+                <div class="ltx-modal-body">
+                    <div class="ltx-audit-edit-grid">
+                        <label class="ltx-audit-field">
+                            <span class="ltx-audit-field-head">품번 (code)</span>
+                            <input type="text" class="ltx-actor-input edit-code" value="${LtxUtil.escapeHtml(item.code || rawCode)}" />
+                        </label>
+                        <label class="ltx-audit-field">
+                            <span class="ltx-audit-field-head">제목 (title)</span>
+                            <input type="text" class="ltx-actor-input edit-title" value="${LtxUtil.escapeHtml(item.title || '')}" />
+                        </label>
+                        <label class="ltx-audit-field">
+                            <span class="ltx-audit-field-head">발매일 (release_date)</span>
+                            <input type="text" class="ltx-actor-input edit-date" value="${LtxUtil.escapeHtml(item.date || '')}" placeholder="예: 2023-01-01" />
+                        </label>
+                        <label class="ltx-audit-field">
+                            <span class="ltx-audit-field-head">제작사 (maker)</span>
+                            <input type="text" class="ltx-actor-input edit-maker" value="${LtxUtil.escapeHtml(item.maker || '')}" />
+                        </label>
+                        <label class="ltx-audit-field">
+                            <span class="ltx-audit-field-head">장르 (genre, 쉼표 구분)</span>
+                            <input type="text" class="ltx-actor-input edit-genres" value="${LtxUtil.escapeHtml(Array.isArray(item.genres) ? item.genres.join(', ') : '')}" />
+                        </label>
+                        <label class="ltx-audit-field">
+                            <span class="ltx-audit-field-head">표지 (cover)</span>
+                            <input type="text" class="ltx-actor-input edit-cover" value="${LtxUtil.escapeHtml(item.cover || '')}" />
+                        </label>
+                        <div class="ltx-audit-field">
+                            <span class="ltx-audit-field-head">배우 (actors)</span>
+                            <div class="ltx-item-edit-actors"></div>
+                            <button type="button" class="ltx-mini-btn ltx-item-edit-actor-add">+ 배우 추가</button>
+                        </div>
+                        <label class="ltx-audit-field">
+                            <span class="ltx-audit-field-head">링크 (links, 한 줄에 하나)</span>
+                            <textarea class="ltx-actor-input edit-link" rows="3" placeholder="마그넷 / ed2k 링크">${LtxUtil.escapeHtml(item.link || '')}</textarea>
+                        </label>
+                    </div>
+                    <div class="ltx-ext-form-actions">
+                        <button type="button" class="ltx-modal-action-btn primary ltx-item-edit-save">로컬에 저장</button>
+                        <button type="button" class="ltx-modal-action-btn ltx-item-edit-cancel">취소</button>
+                    </div>
+                </div>
+            `
+        });
+
+        const actorsBox = modal.querySelector('.ltx-item-edit-actors');
+
+        function addActorRow(jName = '', kName = '', eName = '') {
+            const row = document.createElement('div');
+            row.className = 'ltx-item-edit-actor-row';
+            row.innerHTML = `
+                <input type="text" class="ltx-actor-input row-jname" value="${LtxUtil.escapeHtml(jName)}" placeholder="일본어명 (jName)" />
+                <input type="text" class="ltx-actor-input row-kname" value="${LtxUtil.escapeHtml(kName)}" placeholder="한글명 (kName)" />
+                <input type="text" class="ltx-actor-input row-ename" value="${LtxUtil.escapeHtml(eName)}" placeholder="영문명 (eName)" />
+                <button type="button" class="ltx-mini-btn danger row-remove">삭제</button>
+            `;
+            row.querySelector('.row-remove').addEventListener('click', () => row.remove());
+            actorsBox.appendChild(row);
+            return row;
+        }
+
+        const initialActors = Array.isArray(item.actors) ? item.actors : [];
+        if (initialActors.length) {
+            for (const a of initialActors) {
+                const j = String(a || '').trim();
+                if (!j) continue;
+                const cached = LtxActor.actorCache.get(j);
+                addActorRow(j, cached?.kName || '', cached?.eName || '');
+            }
+        } else addActorRow();
+
+        modal.querySelector('.ltx-item-edit-actor-add').addEventListener('click', () => addActorRow());
+        modal.querySelector('.ltx-item-edit-cancel').addEventListener('click', () => LtxUI.closeActiveModal());
+
+        modal.querySelector('.ltx-item-edit-save').addEventListener('click', async () => {
+            const oldCode = String(item.code || rawCode).trim();
+            const newCode = modal.querySelector('.edit-code').value.trim() || oldCode;
+            const rows = Array.from(actorsBox.querySelectorAll('.ltx-item-edit-actor-row')).map(r => ({
+                jName: r.querySelector('.row-jname').value.trim(),
+                kName: r.querySelector('.row-kname').value.trim(),
+                eName: r.querySelector('.row-ename').value.trim()
+            })).filter(r => r.jName);
+
+            const nextTitle = modal.querySelector('.edit-title').value.trim();
+            const nextDate = modal.querySelector('.edit-date').value.trim();
+            const nextMaker = modal.querySelector('.edit-maker').value.trim();
+            const nextGenres = Array.from(new Set(modal.querySelector('.edit-genres').value.split(/[,，、]/).map(s => s.trim()).filter(Boolean)));
+            const nextCover = modal.querySelector('.edit-cover').value.trim();
+            const nextLink = modal.querySelector('.edit-link').value.split(/\r?\n/).map(s => s.trim()).filter(Boolean).join('\n');
+
+            const prevItem = LtxIDB.items.get(oldCode) || { ...item };
+            const updatedItem = {
+                ...prevItem,
+                code: newCode,
+                title: nextTitle,
+                actors: rows.map(r => r.jName),
+                date: nextDate,
+                maker: nextMaker,
+                genres: nextGenres,
+                cover: nextCover,
+                link: nextLink
+            };
+
+            const editedFields = [];
+            if (nextTitle !== String(prevItem.title || '').trim()) editedFields.push('title');
+            if (nextLink !== String(prevItem.link || '').trim()) editedFields.push('link');
+            if (updatedItem.actors.join('\0') !== (Array.isArray(prevItem.actors) ? prevItem.actors.join('\0') : '')) editedFields.push('actors');
+            if (nextCover !== String(prevItem.cover || '').trim()) editedFields.push('cover');
+            if (nextMaker !== String(prevItem.maker || '').trim()) editedFields.push('maker');
+            if (nextDate !== String(prevItem.date || '').trim()) editedFields.push('date');
+            if (nextGenres.join('\0') !== (Array.isArray(prevItem.genres) ? prevItem.genres.join('\0') : '')) editedFields.push('genres');
+
+            // 배우 이름 캐시 반영 (jName/kName/eName)
+            let actorChanged = false;
+            for (const r of rows) {
+                if (!r.kName && !r.eName) continue;
+                const prevActor = LtxActor.actorCache.get(r.jName);
+                LtxActor.actorCache.set(r.jName, {
+                    jName: r.jName,
+                    kName: r.kName || r.jName,
+                    eName: r.eName,
+                    repName: prevActor?.repName || '',
+                    updatedAt: Date.now()
+                });
+                LtxActor.noDataCache.delete(r.jName);
+                LtxActor.ignoredCache.delete(r.jName);
+                actorChanged = true;
+            }
+            if (actorChanged) {
+                LtxActor.saveActorCache();
+                LtxActor.saveNoDataCache();
+                LtxActor.saveIgnoredCache();
+            }
+
+            if (newCode !== oldCode) {
+                await LtxIDB.deleteCodes([oldCode]).catch(() => { });
+                LtxIDB.items.delete(oldCode);
+            }
+            LtxIDB.items.set(newCode, updatedItem);
+            LtxIDB.queueUpsert(updatedItem);
+            await LtxIDB.flushUpserts();
+            if (editedFields.length > 0 || LtxIDB.getUserEditedMap()[newCode] || LtxIDB.getUserEditedMap()[oldCode]) {
+                LtxIDB.saveUserEditedItem(newCode, updatedItem, editedFields);
+            }
+
+            for (const a of updatedItem.actors) {
+                if (a && !LtxActor.actorCache.has(a) && !LtxActor.noDataCache.has(a) && !LtxActor.ignoredCache.has(a)) {
+                    LtxActor.enqueueLookup(a, false);
+                }
+            }
+
+            LtxUI.closeActiveModal();
+            if (typeof LtxCard !== 'undefined') {
+                LtxCard.refreshUserPatchedCards?.();
+                LtxCard.injectAliasActorCards?.(openListPickerModal, deps.notifyFn);
+                LtxCard.syncActorPanelUserActors?.();
+                LtxCard.syncMovieDetailLocalData?.();
+            }
+            LtxActor.refreshAllDomActorSpans();
+            LtxActor.refreshAllTagNames();
+            if (deps.notifyFn) deps.notifyFn('로컬 데이터 저장 완료');
+            if (onSaved) onSaved(newCode, updatedItem);
+        });
+    }
+
     return {
         init,
         initPopupScrapeBridge,
@@ -2532,6 +2733,7 @@ const LtxModal = (() => {
         openExtSitesManagerModal,
         openIdbAuditModal,
         openActorKoEnSearchModal,
-        openListPickerModal
+        openListPickerModal,
+        openItemEditModal
     };
 })();

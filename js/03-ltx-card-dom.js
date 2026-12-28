@@ -262,11 +262,15 @@ const LtxCard = (() => {
                 coverBtn.addEventListener('click', (e) => {
                     e.preventDefault();
                     e.stopPropagation();
-                    const curTitle = (card.querySelector('.body h3.title button.title-btn')?.textContent
-                        || card.querySelector('.body h3.title')?.textContent
-                        || entry.title
-                        || '').trim();
-                    openCoverViewerDialog(normCode, curTitle, targetCover);
+                    if (e.altKey) {
+                        const curTitle = (card.querySelector('.body h3.title button.title-btn')?.textContent
+                            || card.querySelector('.body h3.title')?.textContent
+                            || entry.title
+                            || '').trim();
+                        openCoverViewerDialog(normCode, curTitle, targetCover);
+                        return;
+                    }
+                    location.href = `https://ltxlib.dpdns.org/movie/${encodeURIComponent(normCode)}`;
                 });
                 const codeBtn = coverEl.querySelector('button.code');
                 if (codeBtn) coverEl.insertBefore(coverBtn, codeBtn);
@@ -288,7 +292,7 @@ const LtxCard = (() => {
             const titleBtn = titleH3?.querySelector('button.title-btn');
             const currentTitle = (titleBtn ? titleBtn.textContent : titleH3?.textContent || '').trim();
             const isMissingTitle = !currentTitle || LtxUtil.normalizeCode(currentTitle) === normCode || currentTitle === '(제목 없음)';
-            if (titleH3 && currentTitle !== nextTitle && (isMissingTitle || titleH3.dataset.ltxUserPatched === 'title')) {
+            if (titleH3 && currentTitle !== nextTitle && (isMissingTitle || titleH3.dataset.ltxUserPatched === 'title' || entry.title)) {
                 titleH3.setAttribute('title', nextTitle);
                 titleH3.dataset.ltxUserPatched = 'title';
                 if (titleBtn) titleBtn.textContent = nextTitle;
@@ -296,15 +300,17 @@ const LtxCard = (() => {
             }
         }
 
-        // 3) actors 누락 보완
+        // 3) actors: 로컬 편집값이 있으면 네이티브 태그보다 우선 표시
         if (Array.isArray(entry.actors) && entry.actors.length > 0) {
             const cleanActors = entry.actors.map(a => String(a || '').trim()).filter(Boolean);
             const targetActorsSig = cleanActors.join('\0');
             let whoEl = bodyEl.querySelector('.who');
             const existingNativeTags = whoEl ? whoEl.querySelectorAll('.tags:not([data-ltx-user-patched="actors"]) .tag') : [];
             const existingPatchedTags = whoEl?.querySelector('.tags[data-ltx-user-patched="actors"]');
+            const nativeSig = Array.from(existingNativeTags).map(t => (t.querySelector('.tag-name')?.dataset.ltxJname || t.querySelector('.tag-name')?.getAttribute('title') || t.textContent || '').trim()).join('\0');
 
-            if (cleanActors.length > 0 && existingNativeTags.length === 0 && existingPatchedTags?.dataset.ltxPatchedSig !== targetActorsSig) {
+            if (cleanActors.length > 0 && existingPatchedTags?.dataset.ltxPatchedSig !== targetActorsSig && (existingNativeTags.length === 0 || nativeSig !== targetActorsSig)) {
+                whoEl?.querySelectorAll('.tags').forEach(t => t.remove());
                 if (!whoEl) {
                     whoEl = document.createElement('div');
                     whoEl.className = 'who';
@@ -359,12 +365,26 @@ const LtxCard = (() => {
             }
         }
 
-        // 4) link 누락 보완
+        // 3-1) release_date / maker 로컬 편집값 반영
+        if (typeof entry.date === 'string' && entry.date.trim()) {
+            const dateEl = bodyEl.querySelector('.sub .date, .meta .date, span.date');
+            if (dateEl && dateEl.textContent.trim() !== entry.date.trim()) dateEl.textContent = entry.date.trim();
+        }
+        if (typeof entry.maker === 'string' && entry.maker.trim()) {
+            const makerBtn = bodyEl.querySelector('button.maker');
+            if (makerBtn && makerBtn.textContent.trim() !== entry.maker.trim()) {
+                makerBtn.textContent = entry.maker.trim();
+                makerBtn.setAttribute('title', entry.maker.trim());
+            }
+        }
+
+        // 4) link 누락 보완 (로컬 편집 링크가 있으면 네이티브보다 우선)
         if (typeof entry.link === 'string' && entry.link.trim()) {
             const linkStr = entry.link.trim();
             const existingNativeCopy = bodyEl.querySelector('.copy-btn:not([data-ltx-user-patched="link"])');
             const existingPatchedCopy = bodyEl.querySelector('.copy-btn[data-ltx-user-patched="link"]');
-            if (!existingNativeCopy && existingPatchedCopy?.getAttribute('title') !== linkStr) {
+            const nativeLinkDiffers = existingNativeCopy && !(Array.isArray(entry.editedFields) && entry.editedFields.includes('link')) ? false : (existingNativeCopy && (existingNativeCopy.getAttribute('title') || '') !== linkStr && !existingPatchedCopy);
+            if ((!existingNativeCopy || nativeLinkDiffers) && existingPatchedCopy?.getAttribute('title') !== linkStr) {
                 existingPatchedCopy?.remove();
                 let actionsEl = bodyEl.querySelector('.actions');
                 if (!actionsEl) {
@@ -418,10 +438,49 @@ const LtxCard = (() => {
         }
     }
 
+    function ensureCardEditButton(card) {
+        const code = (card.dataset.code || '').trim();
+        if (!code || card.querySelector('.ltx-item-edit-btn')) return;
+        const coverEl = card.querySelector('.cover');
+        if (!coverEl) return;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'ltx-item-edit-btn';
+        btn.textContent = '편집';
+        btn.title = `${code} 로컬 데이터 편집`;
+        btn.setAttribute('aria-label', `${code} 편집`);
+        copyScopeAttributes(coverEl, btn);
+        btn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (typeof LtxModal !== 'undefined') LtxModal.openItemEditModal(code);
+        });
+        coverEl.appendChild(btn);
+    }
+
+    function ensureCardClickNavigation(card) {
+        if (card.dataset.ltxNavBound === 'true') return;
+        card.dataset.ltxNavBound = 'true';
+        card.addEventListener('click', (e) => {
+            const code = (card.dataset.code || '').trim();
+            if (!code) return;
+            const interactive = e.target.closest('a, button, .ltx-ext-menu-wrap, .ltx-item-edit-btn, input, select, textarea');
+            const isInjected = card.dataset.ltxAliasInjected === 'true';
+            const titleOrCover = e.target.closest('.title-btn, .cover-btn');
+            if (interactive && !titleOrCover) return;
+            if (interactive && titleOrCover && !isInjected && e.target.closest('a')) return; // 네이티브 링크에 맡김
+            if (e.target.closest('.ltx-ext-menu-wrap, .ltx-item-edit-btn, .tag-name, .code, .tool, .maker, .tag-block')) return;
+            const dest = `https://ltxlib.dpdns.org/movie/${encodeURIComponent(code)}`;
+            if (location.pathname !== `/movie/${code}`) location.href = dest;
+        });
+    }
+
     function modifyCard(card) {
         if (!card.dataset.code) return;
         captureCardScopeAttr(card);
         applyUserDataToCard(card);
+        ensureCardEditButton(card);
+        ensureCardClickNavigation(card);
         if (card.dataset.processed) return;
         const dataCode = card.dataset.code.trim();
         const codeBtn = card.querySelector('button.code');
@@ -729,7 +788,8 @@ const LtxCard = (() => {
             coverBtn.addEventListener('click', (e) => {
                 e.preventDefault();
                 e.stopPropagation();
-                openCoverViewerDialog(code, title, cover);
+                if (e.altKey) { openCoverViewerDialog(code, title, cover); return; }
+                location.href = `https://ltxlib.dpdns.org/movie/${encodeURIComponent(code)}`;
             });
         }
 
@@ -1452,6 +1512,160 @@ const LtxCard = (() => {
         quickActs.dataset.ltxQuickExtSig = sig;
     }
 
+    function getLocalItemForCode(code) {
+        const norm = LtxUtil.normalizeCode(code);
+        let item = LtxIDB.items.get(norm) || null;
+        if (!item) {
+            for (const [k, v] of LtxIDB.items.entries()) {
+                if (LtxUtil.normalizeCode(k) === norm) { item = v; break; }
+            }
+        }
+        if (item) return LtxIDB.applyUserEditedToItem({ ...item });
+        const entry = (typeof LtxIDB.getUserEditedEntryFor === 'function') ? LtxIDB.getUserEditedEntryFor(code) : getUserEditedEntry(code);
+        return entry ? { code: norm, ...entry } : null;
+    }
+
+    function resolveGenreLabel(g) {
+        const map = (typeof LtxUtil.getServerGenres === 'function') ? LtxUtil.getServerGenres() : null;
+        if (map && map[g]) {
+            const arr = map[g];
+            return Array.isArray(arr) ? (arr[2] || arr[1] || arr[0] || g) : String(arr);
+        }
+        return String(g);
+    }
+
+    function findFactValueEl(root, labelRe) {
+        for (const dt of root.querySelectorAll('dt')) {
+            if (labelRe.test((dt.textContent || '').trim())) {
+                return dt.nextElementSibling || dt.parentElement?.querySelector('dd, span, div');
+            }
+        }
+        return null;
+    }
+
+    function syncMovieDetailLocalData() {
+        const m = location.pathname.match(/^\/movie\/([^/?#]+)/i);
+        if (!m) return;
+        const code = decodeURIComponent(m[1]).trim();
+        const main = document.querySelector('main') || document.body;
+        if (!main) return;
+
+        // 편집 버튼 (로컬 항목 유무와 무관하게 표시)
+        if (!main.querySelector('.ltx-movie-edit-btn')) {
+            const quickActs = document.querySelector('div.quick-acts');
+            const btn = document.createElement(quickActs ? 'button' : 'button');
+            btn.type = 'button';
+            btn.className = quickActs ? 'q-btn ltx-movie-edit-btn' : 'ltx-item-edit-btn ltx-movie-edit-btn';
+            btn.textContent = '로컬 데이터 편집';
+            btn.title = `${code} 로컬 데이터 편집`;
+            if (quickActs) copyScopeAttributes(quickActs, btn);
+            btn.addEventListener('click', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (typeof LtxModal !== 'undefined') LtxModal.openItemEditModal(code);
+            });
+            if (quickActs) quickActs.prepend(btn);
+            else {
+                const h1 = main.querySelector('h1');
+                if (h1?.parentElement) h1.parentElement.appendChild(btn);
+                else main.prepend(btn);
+            }
+        }
+
+        const local = getLocalItemForCode(code);
+        if (!local) return;
+        const sig = [local.title || '', local.date || '', local.maker || '', (local.actors || []).join(','), (local.genres || []).join(','), local.link || '', local.cover || ''].join('\0');
+        if (main.dataset.ltxMovieSig === sig && main.querySelector('.ltx-movie-edit-btn')) {
+            // Vue 재렌더로 내용이 덮였을 수 있어 아래에서 재적용 (sig는 루프 방지용 힌트)
+        }
+        main.dataset.ltxMovieSig = sig;
+
+        const h1 = main.querySelector('h1');
+        if (h1 && local.title && h1.textContent.trim() !== String(local.title).trim()) h1.textContent = local.title;
+
+        if (local.cover) {
+            const img = main.querySelector('.cover img, [class*="cover" i] img, img.detail-cover, .detail-cover img')
+                || Array.from(main.querySelectorAll('img')).find(im => /cover|jdbstatic/i.test(im.getAttribute('src') || im.className || ''));
+            if (img && img.getAttribute('src') !== local.cover) img.setAttribute('src', local.cover);
+        }
+
+        const makerEl = findFactValueEl(main, /메이커|제작사|メーカー|片商|maker|studio/i);
+        if (makerEl && local.maker) makerEl.textContent = local.maker;
+        const dateEl = findFactValueEl(main, /발매|출시|発売|發售|release|date/i);
+        if (dateEl && local.date) dateEl.textContent = local.date;
+        const directorEl = findFactValueEl(main, /감독|監督|导演|director/i);
+        if (directorEl && local.director) directorEl.textContent = local.director;
+
+        const genreEl = findFactValueEl(main, /장르|ジャンル|类型|genre|分類/i);
+        if (genreEl && Array.isArray(local.genres) && local.genres.length) {
+            const genreText = local.genres.map(resolveGenreLabel).join(', ');
+            if (genreEl.textContent.trim() !== genreText) genreEl.textContent = genreText;
+        }
+
+        const actorsEl = findFactValueEl(main, /배우|출연|女優|演员|女优|actress|actor/i);
+        if (actorsEl && Array.isArray(local.actors) && local.actors.length) {
+            const curNames = Array.from(actorsEl.querySelectorAll('span.name')).map(s => panelJNameOf(s));
+            const target = local.actors.map(a => String(a || '').trim()).filter(Boolean);
+            if (curNames.join('\0') !== target.join('\0')) {
+                actorsEl.innerHTML = '';
+                for (const jName of target) {
+                    const a = document.createElement('a');
+                    a.href = `/?actor=${encodeURIComponent(jName)}`;
+                    a.setAttribute('lang', 'ja');
+                    const sp = document.createElement('span');
+                    sp.className = 'name';
+                    sp.setAttribute('lang', 'ja');
+                    sp.setAttribute('title', jName);
+                    sp.textContent = jName;
+                    sp.dataset.ltxJname = jName;
+                    a.appendChild(sp);
+                    actorsEl.appendChild(a);
+                    actorsEl.appendChild(document.createTextNode(' '));
+                    if (typeof LtxActor !== 'undefined') LtxActor.bindActorSpan(sp);
+                }
+            }
+        }
+
+        if (local.link) {
+            const firstLink = String(local.link).split(/\r?\n/).map(s => s.trim()).filter(Boolean)[0] || '';
+            main.querySelectorAll('a[href^="magnet:"], a[href^="ed2k://"]').forEach(a => { if (firstLink) a.href = firstLink; });
+            const quickActs = document.querySelector('div.quick-acts');
+            if (quickActs && !quickActs.querySelector('.ltx-local-link-copy')) {
+                const copyBtn = document.createElement('button');
+                copyBtn.type = 'button';
+                copyBtn.className = 'q-btn ltx-local-link-copy';
+                copyBtn.textContent = '로컬 링크 복사';
+                copyBtn.title = local.link;
+                copyScopeAttributes(quickActs, copyBtn);
+                copyBtn.addEventListener('click', async (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (await LtxUtil.copyText(local.link)) {
+                        copyBtn.textContent = '복사됨';
+                        setTimeout(() => { copyBtn.textContent = '로컬 링크 복사'; }, 1200);
+                    }
+                });
+                quickActs.appendChild(copyBtn);
+            }
+        }
+    }
+
+    function panelJNameOf(span) {
+        return (span?.dataset?.ltxJname || span?.getAttribute?.('title') || span?.textContent || '').trim();
+    }
+
+    let movieDetailObserverInstalled = false;
+    function ensureMovieDetailObserver() {
+        if (movieDetailObserverInstalled || typeof MutationObserver === 'undefined' || !document.body) return;
+        movieDetailObserverInstalled = true;
+        let scheduled = false;
+        new MutationObserver(() => {
+            if (!location.pathname.startsWith('/movie/') || scheduled) return;
+            scheduled = true;
+            requestAnimationFrame(() => { scheduled = false; syncMovieDetailLocalData(); });
+        }).observe(document.body, { childList: true, subtree: true });
+    }
+
     return {
         MAX_EXT_SITES,
         getExtSites: () => extSites,
@@ -1473,6 +1687,9 @@ const LtxCard = (() => {
         syncActorPanelUserActors,
         syncBarStatsAndActions,
         syncSaveWantDialogItems,
-        syncMovieQuickActsExtLinks
+        syncMovieQuickActsExtLinks,
+        syncMovieDetailLocalData,
+        ensureMovieDetailObserver,
+        getLocalItemForCode
     };
 })();

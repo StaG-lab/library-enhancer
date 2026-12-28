@@ -144,4 +144,6 @@ function runEnhancements() {
     LtxCard.syncHeaderWantCounter();
     LtxCard.syncSaveWantDialogItems();
     LtxCard.syncMovieQuickActsExtLinks();
+    LtxCard.ensureMovieDetailObserver?.();
+    LtxCard.syncMovieDetailLocalData?.();
 }

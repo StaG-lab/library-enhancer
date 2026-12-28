@@ -34,6 +34,7 @@ function mergeResponseData(jsonData) {
                 itemObj[k] = v;
             }
             itemObj.code = code;
+            Object.assign(itemObj, LtxIDB.applyUserEditedToItem(itemObj));
             LtxIDB.items.set(code, itemObj);
             LtxIDB.queueUpsert(itemObj);
 

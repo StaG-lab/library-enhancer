@@ -14,6 +14,8 @@ const LtxActor = (() => {
     const QUEUE_PAUSED_KEY = 'ltx_avdbs_queue_paused_v1';
 
     const REQUEST_INTERVAL_MS = 850;
+    const BATCH_REST_EVERY = 30;
+    const BATCH_REST_MAX_MS = 120000; // 2분 미만 랜덤 휴식
     const RATE_LIMIT_MIN_INTERVAL_MS = 1200;
     const RATE_LIMIT_BACKOFF_BASE_MS = 2000;
     const MAX_CONSECUTIVE_FAILURES = 5;
@@ -40,22 +42,22 @@ const LtxActor = (() => {
             parseFormat: 'paren' // {kName} ({jName}, {eName})
         },
         {
-            id: 'avdbs',
-            name: 'AVDBS.com',
-            priority: 3,
-            urlTemplate: 'https://www.avdbs.com/w2017/page/search/search_actor.php?kwd={jName}&seq=118414928',
-            parseFormat: 'avdbs-native'
-        },
-        {
             id: 'poomki',
             name: 'Poomki.net',
-            priority: 4,
+            priority: 3,
             urlTemplate: 'https://www.poomki.net/search/?q={jName}',
             selectors: {
                 kName: 'main.pk-col-main a span.gap-2 span.text-\\[21px\\]',
                 eName: 'main.pk-col-main a span.gap-2 span.text-\\[13px\\]'
             },
             parseFormat: 'poomki-native'
+        },
+        {
+            id: 'avdbs',
+            name: 'AVDBS.com',
+            priority: 4,
+            urlTemplate: 'https://www.avdbs.com/w2017/page/search/search_actor.php?kwd={jName}&seq=118414928',
+            parseFormat: 'avdbs-native'
         }
     ];
 
@@ -78,6 +80,7 @@ const LtxActor = (() => {
 
     const pendingQueue = [];
     const queuedSet = new Set();
+    let completedLookups = 0;
     let isQueueRunning = false;
     let isQueuePaused = false;
     let activeLookupName = null;
@@ -154,6 +157,16 @@ const LtxActor = (() => {
                 if (clean) favoriteJNames.add(clean);
             });
         }
+        // 사이트 네이티브 즐겨찾기(ltx.favActors)도 초기 병합 (로컬이 원본, 삭제는 로컬에서만)
+        try {
+            const nativeFavs = JSON.parse(localStorage.getItem('ltx.favActors') || '[]');
+            if (Array.isArray(nativeFavs)) {
+                nativeFavs.forEach(n => {
+                    const clean = String(n || '').trim();
+                    if (clean) favoriteJNames.add(clean);
+                });
+            }
+        } catch (_) { }
 
         // 큐 일시정지 상태 복원
         try {
@@ -219,8 +232,43 @@ const LtxActor = (() => {
         LtxUtil.store.set(ACTOR_NAV_COUNT_CACHE_KEY, Object.fromEntries(actorCountsMap.entries()));
     }
 
+    const NATIVE_FAV_KEY = 'ltx.favActors';
+
+    function writeNativeFavoriteActors() {
+        try { localStorage.setItem(NATIVE_FAV_KEY, JSON.stringify(Array.from(favoriteJNames))); } catch (_) { }
+    }
+
+    function readNativeFavoriteActors() {
+        try {
+            const parsed = JSON.parse(localStorage.getItem(NATIVE_FAV_KEY) || '[]');
+            return Array.isArray(parsed) ? parsed.map(n => String(n || '').trim()).filter(Boolean) : [];
+        } catch (_) { return []; }
+    }
+
     function saveFavoriteJNames() {
         LtxUtil.store.set(FAVORITE_ACTORS_CACHE_KEY, Array.from(favoriteJNames));
+        writeNativeFavoriteActors();
+    }
+
+    function unionFavoriteJNames(names) {
+        let changed = false;
+        for (const n of names || []) {
+            const clean = String(n || '').trim();
+            if (clean && !favoriteJNames.has(clean)) { favoriteJNames.add(clean); changed = true; }
+        }
+        if (changed) saveFavoriteJNames();
+        return changed;
+    }
+
+    function toggleFavoriteJName(jName) {
+        const clean = String(jName || '').trim();
+        if (!clean) return false;
+        if (favoriteJNames.has(clean)) favoriteJNames.delete(clean);
+        else favoriteJNames.add(clean);
+        saveFavoriteJNames();
+        refreshAllTagNames();
+        renderLocalFavoriteRows();
+        return favoriteJNames.has(clean);
     }
 
     function setFavoriteJNames(nextSet) {
@@ -236,6 +284,53 @@ const LtxActor = (() => {
 
     function saveQueuePausedState() {
         try { localStorage.setItem(QUEUE_PAUSED_KEY, String(isQueuePaused)); } catch (_) { }
+    }
+
+    function renameActor(oldJName, newJName) {
+        const oldClean = String(oldJName || '').trim();
+        const newClean = String(newJName || '').trim();
+        if (!oldClean || !newClean || oldClean === newClean) return false;
+        if (actorCache.has(newClean) && !actorCache.has(oldClean)) return false;
+
+        const entry = actorCache.get(oldClean);
+        if (entry) {
+            actorCache.delete(oldClean);
+            entry.jName = newClean;
+            entry.updatedAt = Date.now();
+            actorCache.set(newClean, entry);
+        }
+        for (const e of actorCache.values()) {
+            if ((e.repName || '').trim() === oldClean) e.repName = newClean;
+        }
+        if (noDataCache.delete(oldClean)) noDataCache.add(newClean);
+        if (ignoredCache.delete(oldClean)) ignoredCache.add(newClean);
+        if (favoriteJNames.delete(oldClean)) { favoriteJNames.add(newClean); saveFavoriteJNames(); }
+        const cnt = actorCountsMap.get(oldClean);
+        if (cnt !== undefined) { actorCountsMap.delete(oldClean); actorCountsMap.set(newClean, cnt); saveActorCountsMap(); }
+
+        if (typeof LtxIDB !== 'undefined') {
+            for (const item of LtxIDB.items.values()) {
+                if (Array.isArray(item.actors) && item.actors.includes(oldClean)) {
+                    item.actors = item.actors.map(a => a === oldClean ? newClean : a);
+                    LtxIDB.queueUpsert(item);
+                }
+            }
+        }
+
+        document.querySelectorAll(`${ACTOR_SPAN_SELECTOR}, .tag-name`).forEach(el => {
+            if ((el.dataset.ltxJname || '').trim() === oldClean) {
+                el.dataset.ltxJname = newClean;
+                if (el.tagName === 'SPAN' || el.classList.contains('tag-name')) el.textContent = newClean;
+            }
+        });
+
+        saveActorCache();
+        saveNoDataCache();
+        saveIgnoredCache();
+        refreshAllDomActorSpans(newClean);
+        refreshAllTagNames();
+        renderLocalFavoriteRows();
+        return true;
     }
 
     function syncActorCountsFromApi(actorCounts) {
@@ -284,8 +379,8 @@ const LtxActor = (() => {
             badge.textContent = `일시정지 ${remaining}건`;
         } else if (remaining > 0) {
             badge.classList.remove('ltx-queue-paused');
-            badge.textContent = `AVDBS 대기 ${remaining}건`;
-            badge.title = activeLookupName ? `조회 중: ${activeLookupName} (남은 대기: ${remaining}건)` : `AVDBS 대기: ${remaining}건`;
+            badge.textContent = `배우 이름 대기 ${remaining}건`;
+            badge.title = activeLookupName ? `조회 중: ${activeLookupName} (남은 대기: ${remaining}건)` : `배우 이름 대기: ${remaining}건`;
         } else {
             badge.classList.remove('ltx-queue-paused');
             badge.style.display = 'none';
@@ -730,6 +825,18 @@ const LtxActor = (() => {
             activeLookupName = null;
             if (info) refreshAllDomActorSpans(jName);
             else restoreOriginalActorSpans(jName);
+            completedLookups++;
+            if (pendingQueue.length > 0 && completedLookups % BATCH_REST_EVERY === 0) {
+                const restMs = 15000 + Math.floor(Math.random() * (BATCH_REST_MAX_MS - 15000));
+                const badge = document.querySelector('.ltx-avdbs-queue-badge');
+                if (badge) {
+                    badge.classList.remove('ltx-queue-paused');
+                    badge.style.display = 'inline-flex';
+                    badge.textContent = `30건 조회 완료, ${Math.ceil(restMs / 1000)}초 휴식 중`;
+                    badge.title = `${BATCH_REST_EVERY}건 단위 랜덤 휴식 중 (${Math.ceil(restMs / 1000)}초)`;
+                }
+                await new Promise(r => setTimeout(r, restMs));
+            }
 
             updateQueueIndicator();
             if (typeof LtxUI.refreshActorModal === 'function') LtxUI.refreshActorModal();
@@ -827,39 +934,146 @@ const LtxActor = (() => {
         return m ? Number(m[0]) : null;
     }
 
+    function panelSpanJName(span) {
+        return (span?.dataset?.ltxJname || '').trim()
+            || (span?.getAttribute?.('title') || '').trim()
+            || extractOriginalJNameFromSpan(span);
+    }
+
+    function highlightPanelFavoriteNames() {
+        const panel = document.querySelector('#actor-panel');
+        if (!panel) return;
+        panel.querySelectorAll('span.name').forEach(span => {
+            const jName = panelSpanJName(span);
+            const isFav = Boolean(jName && favoriteJNames.has(jName));
+            span.classList.toggle('ltx-local-fav-name', isFav);
+        });
+    }
+
+    function renderLocalFavoriteRows() {
+        const panel = document.querySelector('#actor-panel');
+        if (!panel) return;
+
+        // 네이티브 키와 병합하되 로컬을 절대 축소하지 않음 (게스트/레벨 상한 우회)
+        unionFavoriteJNames(readNativeFavoriteActors());
+        highlightPanelFavoriteNames();
+
+        const favHead = panel.querySelector('.fav-head');
+        const win = panel.querySelector('.virtual-window') || panel.querySelector('nav');
+        if (!favHead || !win) return;
+
+        const countEl = panel.querySelector('.fav-count');
+        if (countEl) {
+            countEl.setAttribute('aria-label', String(favoriteJNames.size));
+            if (/^\D*\d+\D*$/.test(countEl.textContent || '') && countEl.querySelector('.slot-reel')) {
+                // 슬롯릴 구조는 유지하고 aria만 갱신 (텍스트 덮어쓰기는 Vue 재렌더와 충돌)
+            }
+        }
+
+        const renderedNames = new Set();
+        panel.querySelectorAll('span.name').forEach(sp => { const j = panelSpanJName(sp); if (j) renderedNames.add(j); });
+        const missing = [...favoriteJNames].filter(n => !renderedNames.has(n));
+        if (missing.length === 0) return;
+
+        const template = win.querySelector('button.actor .star.on, .actor .star.on')?.closest('button, .actor')
+            || win.querySelector('button.actor');
+        if (!template) return;
+        for (const jName of missing) {
+            const row = template.cloneNode(true);
+            row.dataset.ltxLocalFav = 'true';
+            row.classList.remove('on', 'active', 'selected');
+            const nameSpan = row.querySelector('span.name');
+            if (nameSpan) {
+                nameSpan.textContent = jName;
+                nameSpan.setAttribute('lang', 'ja');
+                nameSpan.setAttribute('title', jName);
+                nameSpan.dataset.ltxJname = jName;
+                nameSpan.classList.add('ltx-local-fav-name');
+            }
+            const star = row.querySelector('.star');
+            if (star) star.classList.add('on');
+            const cntEl = row.querySelector(':scope > i');
+            if (cntEl) cntEl.textContent = String(actorCountsMap.get(jName) ?? '');
+            row.addEventListener('click', (e) => {
+                if (e.target.closest('.star')) return;
+                const url = new URL(location.href);
+                url.pathname = '/';
+                url.search = `?actor=${encodeURIComponent(jName)}`;
+                url.hash = '';
+                history.pushState(null, '', url.toString());
+                window.dispatchEvent(new PopStateEvent('popstate'));
+            });
+            favHead.insertAdjacentElement('afterend', row);
+            if (nameSpan) bindActorSpan(nameSpan);
+        }
+    }
+
     function syncFavoriteActorsFromPanel() {
         const panel = document.querySelector('#actor-panel');
         if (!panel) return false;
 
-        const favListEl = panel.querySelector('.favs .fav-list');
-        const countEl = panel.querySelector('.favs button.fav-head > i')
-            || panel.querySelector('.fav-head i');
-        const countText = countEl ? (countEl.textContent || '').trim() : null;
-        lastFavHeadCountText = countText;
-        const parsedCount = parseFavHeadCount(countText);
-
-        if (!favListEl) {
-            // 접힌 상태에서는 목록 DOM이 없어 멤버를 판정할 수 없다.
-            // 카운트가 0으로 명시된 경우만 비우고, 그 외에는 기존 저장값을 유지한다.
-            // (펼칠 때 목록이 다시 렌더링되며 감시자가 재동기화한다.)
-            if (parsedCount === 0) return setFavoriteJNames(new Set());
-            return false;
-        }
-
-        const spans = Array.from(favListEl.querySelectorAll('span.name'));
-        // 재생성된 span은 data-ltx-jname이 없으므로 먼저 바인딩해 일본어명을 확정한다.
-        spans.forEach(span => bindActorSpan(span));
-        const collected = new Set();
-        spans.forEach(span => {
-            const jName = (span.dataset.ltxJname || '').trim() || extractOriginalJNameFromSpan(span);
-            if (jName) collected.add(jName);
+        // 구 구조(.fav-list)와 신 구조(가상 목록의 .star.on 행) 모두에서 수집해 로컬에 병합만 수행
+        const collected = new Set(readNativeFavoriteActors());
+        panel.querySelectorAll('.favs .fav-list span.name, .fav-list span.name').forEach(sp => {
+            const j = panelSpanJName(sp);
+            if (j) collected.add(j);
         });
+        panel.querySelectorAll('.star.on').forEach(star => {
+            const row = star.closest('button, .actor, li');
+            const sp = row?.querySelector?.('span.name');
+            const j = panelSpanJName(sp);
+            if (j) collected.add(j);
+        });
+        const merged = unionFavoriteJNames(collected);
+        renderLocalFavoriteRows();
+        return merged;
+    }
 
-        if (collected.size === 0) {
-            if (parsedCount === 0) return setFavoriteJNames(new Set());
-            return false; // 렌더링 도중 빈 목록일 수 있어 기존 저장값 유지
-        }
-        return setFavoriteJNames(collected);
+    let favInterceptInstalled = false;
+    let toastGuardInstalled = false;
+
+    function installFavoriteStarIntercept() {
+        if (favInterceptInstalled) return;
+        favInterceptInstalled = true;
+        document.addEventListener('click', (e) => {
+            const starEl = e.target.closest?.('.star, [title*="즐겨찾기"]');
+            if (!starEl) return;
+            const inPanel = starEl.closest('#actor-panel');
+            const row = starEl.closest('button, .actor, li, article.card, div');
+            const nameSpan = row?.querySelector?.('span.name, .tag-name');
+            const jName = panelSpanJName(nameSpan?.tagName === 'SPAN' ? nameSpan : null)
+                || (nameSpan?.dataset?.ltxJname || nameSpan?.getAttribute?.('title') || '').trim();
+            if (!jName || (!inPanel && !/즐겨찾기/.test(starEl.getAttribute('title') || starEl.getAttribute('aria-label') || ''))) return;
+            e.preventDefault();
+            e.stopPropagation();
+            toggleFavoriteJName(jName);
+            renderLocalFavoriteRows();
+        }, true);
+    }
+
+    function installFavoriteToastGuard() {
+        if (toastGuardInstalled || typeof MutationObserver === 'undefined' || !document.body) return;
+        toastGuardInstalled = true;
+        const isFavQuotaToast = (txt) => /즐겨찾기 배우/.test(txt) && /상한/.test(txt);
+        const check = (root) => {
+            const el = root?.classList?.contains?.('toast') ? root : root?.querySelector?.('.toast');
+            if (!el) return;
+            if (isFavQuotaToast(el.textContent || '')) {
+                el.style.display = 'none';
+                el.dataset.ltxFavHidden = 'true';
+                el.classList.remove('show');
+            } else if (el.dataset.ltxFavHidden === 'true') {
+                el.style.display = '';
+                delete el.dataset.ltxFavHidden;
+            }
+        };
+        document.querySelectorAll('.toast').forEach(check);
+        new MutationObserver((records) => {
+            for (const rec of records) {
+                check(rec.target.nodeType === 1 ? rec.target : rec.target.parentElement);
+                for (const n of rec.addedNodes || []) if (n.nodeType === 1) check(n);
+            }
+        }).observe(document.body, { childList: true, subtree: true, characterData: true });
     }
 
     function syncActorPanelDom() {
@@ -870,6 +1084,8 @@ const LtxActor = (() => {
     }
 
     function ensureActorPanelObserver() {
+        installFavoriteStarIntercept();
+        installFavoriteToastGuard();
         if (actorPanelObserverInstalled || typeof MutationObserver === 'undefined' || !document.body) return;
         actorPanelObserverInstalled = true;
 
@@ -924,7 +1140,7 @@ const LtxActor = (() => {
             }
         }
         if (cleared) saveNoDataCache();
-        if (notifyFn) notifyFn(added > 0 ? `AVDBS ${added}명 큐 등록` : '미조회 배우 없음');
+        if (notifyFn) notifyFn(added > 0 ? `배우 ${added}명 큐 등록` : '미조회 배우 없음');
     }
 
     function parseActorToken(token) {
@@ -1175,7 +1391,7 @@ const LtxActor = (() => {
             if (targets.has('nodata')) { LtxUtil.store.remove(NODATA_CACHE_KEY); noDataCache.clear(); }
             if (targets.has('ignored')) { LtxUtil.store.remove(IGNORED_CACHE_KEY); ignoredCache.clear(); }
             if (targets.has('counts')) { LtxUtil.store.remove(ACTOR_NAV_COUNT_CACHE_KEY); actorCountsMap.clear(); }
-            if (targets.has('favorites')) { LtxUtil.store.remove(FAVORITE_ACTORS_CACHE_KEY); favoriteJNames.clear(); }
+            if (targets.has('favorites')) { LtxUtil.store.remove(FAVORITE_ACTORS_CACHE_KEY); favoriteJNames.clear(); try { localStorage.removeItem(NATIVE_FAV_KEY); } catch (_) { } }
             if (targets.has('extsites')) LtxCard.resetExtSites();
             if (targets.has('want')) LtxCard.resetExtraWant();
             if (targets.has('idb')) await LtxIDB.clearAll().catch(() => { });
@@ -1246,6 +1462,11 @@ const LtxActor = (() => {
         refreshAllTagNames,
         syncFavoriteActorsFromPanel,
         ensureActorPanelObserver,
+        toggleFavoriteJName,
+        unionFavoriteJNames,
+        renameActor,
+        renderLocalFavoriteRows,
+        highlightPanelFavoriteNames,
         enqueueLookup,
         bindActorSpan,
         batchLookupUnfetched,

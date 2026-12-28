@@ -588,6 +588,25 @@ const LtxIDB = (() => {
     /**
      * link, actors, cover 중 하나라도 누락된 작품 수 반환 (audit 모달의 all_missing 로직과 동일)
      */
+    function getUserEditedEntryFor(code) {
+        const map = getUserEditedMap();
+        const rawTrim = String(code || '').trim();
+        if (!rawTrim) return null;
+        if (map[rawTrim]) return map[rawTrim];
+        const norm = String(rawTrim).toUpperCase();
+        for (const [k, v] of Object.entries(map)) {
+            if (String(k || '').trim().toUpperCase() === norm) return v;
+        }
+        return null;
+    }
+
+    function applyUserEditedToItem(item) {
+        if (!item || !item.code) return item;
+        const entry = getUserEditedEntryFor(item.code);
+        if (!entry) return item;
+        return applyUserEditedFields(item, entry);
+    }
+
     function getMissingDataCount() {
         let count = 0;
         for (const item of accumulatedItems.values()) {
@@ -612,6 +631,8 @@ const LtxIDB = (() => {
         removeUserEditedCodes,
         exportUserEditedPayload,
         importUserEditedItems,
+        getUserEditedEntryFor,
+        applyUserEditedToItem,
         getMissingDataCount
     };
 })();

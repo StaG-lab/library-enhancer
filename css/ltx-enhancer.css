@@ -37,7 +37,7 @@
     animation: ltx-pulse-border 1.2s infinite ease-in-out;
 }
 
-/* AVDBS 실시간 대기 건수 배지 */
+/* 배우 이름 한글화 실시간 대기 건수 배지 */
 .ltx-avdbs-queue-badge {
     display: none;
     align-items: center;
@@ -75,10 +75,12 @@
 }
 
 @keyframes ltx-avdbs-pause-pulse {
+
     0%,
     100% {
         opacity: 1;
     }
+
     50% {
         opacity: 0.5;
     }
@@ -1578,8 +1580,56 @@ dialog.viewer[data-ltx-user-viewer="true"] p b {
     flex-wrap: wrap;
 }
 
-/* 즐겨찾기 배우 이름(span.name) 노란색 강조 */
-div.fav-list button > span.name {
+/* 즐겨찾기 배우 이름(span.name) 노란색 강조 (로컬 즐겨찾기 멤버에만 .ltx-local-fav-name 부여) */
+#actor-panel > nav > div > div > button > span.name.ltx-local-fav-name,
+#actor-panel span.name.ltx-local-fav-name,
+div.fav-list button>span.name.ltx-local-fav-name {
     color: #facc15 !important;
     font-weight: 700;
+}
+
+/* 카드 로컬 데이터 편집 버튼 */
+.ltx-item-edit-btn {
+    position: absolute;
+    left: 8px;
+    bottom: 8px;
+    z-index: 36;
+    padding: 3px 8px;
+    border-radius: 5px;
+    border: 1px solid rgba(250, 204, 21, 0.55);
+    background: rgba(15, 17, 23, 0.88);
+    color: #facc15;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1.2;
+    cursor: pointer;
+}
+
+.ltx-item-edit-btn:hover {
+    background: rgba(23, 27, 38, 0.96);
+    color: #ffffff;
+}
+
+.ltx-movie-edit-btn {
+    position: static;
+}
+
+/* 작품 편집 모달 배우 행 */
+.ltx-item-edit-actor-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr auto;
+    gap: 6px;
+    margin-bottom: 6px;
+}
+
+.ltx-item-edit-actor-row .ltx-actor-input {
+    min-width: 0;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.ltx-actor-row .jname {
+    min-width: 0;
+    width: 100%;
+    box-sizing: border-box;
 }
