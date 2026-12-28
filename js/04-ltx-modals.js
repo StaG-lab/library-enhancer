@@ -2219,8 +2219,19 @@ const LtxModal = (() => {
             syncAllBtn.classList.add('danger');
             renderAudit();
 
-            let done = 0, updatedCnt = 0, unchangedCnt = 0, failCnt = 0;
+            let done = 0, updatedCnt = 0, unchangedCnt = 0, failCnt = 0, consecutiveFails = 0;
+            let rateLimitAborted = false;
             const updatedDetails = [];
+            const waitInterruptible = async (totalMs, labelFn) => {
+                const start = Date.now();
+                while (Date.now() - start < totalMs) {
+                    if (batchSyncAborted || !document.body.contains(modal)) return false;
+                    const remainSec = Math.max(0.1, (totalMs - (Date.now() - start)) / 1000);
+                    if (labelFn) labelFn(remainSec);
+                    await new Promise(r => setTimeout(r, Math.min(250, Math.max(50, totalMs - (Date.now() - start)))));
+                }
+                return !batchSyncAborted && document.body.contains(modal);
+            };
             try {
                 for (let idx = 0; idx < targets.length; idx++) {
                     const code = targets[idx];
@@ -2238,37 +2249,63 @@ const LtxModal = (() => {
                         batchSyncAborted = true;
                         break;
                     }
+                    let didClaim = false;
                     if (!res.ok) {
                         failCnt++;
-                    } else if (res.item) {
-                        const { updated, changedFields, nextItem } = await applyServerItemUpdate(code, res.item);
-                        if (updated) {
-                            updatedCnt++;
-                            updatedDetails.push({
-                                code,
-                                title: nextItem?.title || '',
-                                cover: nextItem?.cover || '',
-                                changedFields
-                            });
+                        consecutiveFails++;
+                    } else {
+                        consecutiveFails = 0;
+                        if (res.item) {
+                            didClaim = Boolean(res.item.hasLink || res.item.linkId || (Array.isArray(res.item.resources) && res.item.resources.length));
+                            const { updated, changedFields, nextItem } = await applyServerItemUpdate(code, res.item);
+                            if (updated) {
+                                updatedCnt++;
+                                updatedDetails.push({
+                                    code,
+                                    title: nextItem?.title || '',
+                                    cover: nextItem?.cover || '',
+                                    changedFields
+                                });
+                            } else {
+                                unchangedCnt++;
+                            }
                         } else {
                             unchangedCnt++;
                         }
-                    } else {
-                        unchangedCnt++;
                     }
                     done++;
 
+                    if (consecutiveFails >= 4) {
+                        rateLimitAborted = true;
+                        batchSyncAborted = true;
+                        break;
+                    }
+
                     if (idx < targets.length - 1 && !batchSyncAborted && document.body.contains(modal)) {
-                        const delayMs = 1000 + Math.floor(Math.random() * 501);
                         const nextPct = Math.round((done / targets.length) * 100);
-                        setSyncStatusHtml(`
-                            <div class="ltx-audit-sync-row">
-                                <span>서버 차단 방지 대기 중 (${(delayMs / 1000).toFixed(1)}초): <strong>${done} / ${targets.length}</strong> (갱신 ${updatedCnt} · 변경없음 ${unchangedCnt}${failCnt ? ` · 실패 ${failCnt}` : ''})</span>
-                                <span>${nextPct}%</span>
-                            </div>
-                            <div class="ltx-audit-sync-bar"><div class="ltx-audit-sync-fill" style="width:${nextPct}%"></div></div>
-                        `);
-                        await new Promise(r => setTimeout(r, delayMs));
+                        let delayMs;
+                        let reasonText;
+                        if (consecutiveFails > 0) {
+                            delayMs = Math.min(40000, 5000 * Math.pow(2, consecutiveFails - 1));
+                            reasonText = `응답 실패 백오프 대기 중 (연속 ${consecutiveFails}회)`;
+                        } else if (done % 15 === 0) {
+                            delayMs = 15000 + Math.floor(Math.random() * 10001);
+                            reasonText = `15건마다 과부하 방지 휴식 중`;
+                        } else {
+                            const baseMs = didClaim ? 2500 : 2000;
+                            delayMs = baseMs + Math.floor(Math.random() * 1501);
+                            reasonText = `서버 차단 방지 대기 중`;
+                        }
+                        const okToContinue = await waitInterruptible(delayMs, (remainSec) => {
+                            setSyncStatusHtml(`
+                                <div class="ltx-audit-sync-row">
+                                    <span>${reasonText} (${remainSec.toFixed(1)}초): <strong>${done} / ${targets.length}</strong> (갱신 ${updatedCnt} · 변경없음 ${unchangedCnt}${failCnt ? ` · 실패 ${failCnt}` : ''})</span>
+                                    <span>${nextPct}%</span>
+                                </div>
+                                <div class="ltx-audit-sync-bar"><div class="ltx-audit-sync-fill" style="width:${nextPct}%"></div></div>
+                            `);
+                        });
+                        if (!okToContinue) break;
                     }
                 }
             } finally {
@@ -2279,7 +2316,7 @@ const LtxModal = (() => {
                 syncAllBtn.classList.remove('danger');
                 syncAllBtn.classList.add('primary');
                 if (document.body.contains(modal)) {
-                    const statusLabel = batchSyncAborted ? '중지됨' : '완료';
+                    const statusLabel = rateLimitAborted ? '연속 실패(차단 의심)로 자동 중단됨' : (batchSyncAborted ? '중지됨' : '완료');
                     const finalPct = targets.length ? Math.round((done / targets.length) * 100) : 100;
                     const reportSelected = new Set();
                     const detailsHtml = updatedDetails.length

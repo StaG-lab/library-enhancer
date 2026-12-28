@@ -270,7 +270,7 @@ if (IS_BG_SYNC_FRAME && bgSyncChannel) {
                         actBtn.click();
                         const got = await waitP;
                         addLinks(got);
-                        await new Promise(r => setTimeout(r, 150));
+                        await new Promise(r => setTimeout(r, 500 + Math.floor(Math.random() * 301)));
                     }
                     document.querySelectorAll('dialog[open]').forEach(dlg => {
                         try { dlg.close?.(); } catch (_) { }
@@ -291,7 +291,7 @@ if (IS_BG_SYNC_FRAME && bgSyncChannel) {
                     btn.click();
                     const got = await waitP;
                     addLinks(got);
-                    await new Promise(r => setTimeout(r, 150));
+                    await new Promise(r => setTimeout(r, 500 + Math.floor(Math.random() * 301)));
                 }
             }
         } catch (_) { }
