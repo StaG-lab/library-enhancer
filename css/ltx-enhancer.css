@@ -1586,7 +1586,7 @@ dialog.viewer[data-ltx-user-viewer="true"] p b {
     display: flex !important;
     flex-direction: column !important;
     width: 100% !important;
-    z-index: 2;
+    z-index: 5;
 }
 
 #actor-panel .ltx-local-fav-list > [data-ltx-local-fav="true"] {

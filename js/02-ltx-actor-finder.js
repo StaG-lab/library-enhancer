@@ -799,6 +799,9 @@ const LtxActor = (() => {
             if (cached) applyActorInfoToSpan(span, cached);
             else restoreOriginalActorSpans(jName);
         });
+        if (!targetJName || favoriteJNames.has(targetJName)) {
+            renderLocalFavoriteRows();
+        }
     }
 
     function refreshAllTagNames() {
@@ -1107,11 +1110,12 @@ const LtxActor = (() => {
         panel.querySelectorAll('.fav-list').forEach(el => { el.style.display = 'none'; });
         if (favHead) {
             let sib = favHead.nextElementSibling;
-            while (sib && sib.tagName === 'BUTTON') {
-                if (sib.dataset.ltxLocalFav === 'true') {
+            while (sib) {
+                if (sib.dataset?.ltxLocalFavList === 'true' || sib.dataset?.ltxLocalFav === 'true') {
                     sib = sib.nextElementSibling;
                     continue;
                 }
+                if (sib.tagName !== 'BUTTON') break;
                 const styleAttr = sib.getAttribute('style') || '';
                 if (/translateY|top\s*:/i.test(styleAttr)) break;
                 if (!sib.querySelector('.star.on')) break;
@@ -1134,12 +1138,21 @@ const LtxActor = (() => {
             win.prepend(listWrap);
         }
 
+        // 가상 스크롤 요소가 뒤에 겹치더라도 비치지 않도록 패널 배경색 동기화
+        const panelBg = [panel, panel.querySelector('nav'), document.body]
+            .map(el => el ? getComputedStyle(el).backgroundColor : '')
+            .find(bg => bg && bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)');
+        if (panelBg) listWrap.style.backgroundColor = panelBg;
+
         // 기존에 컨테이너 밖에 남아있던 로컬 행 정리
         panel.querySelectorAll('[data-ltx-local-fav="true"]').forEach(el => {
             if (el.parentElement !== listWrap) el.remove();
         });
 
-        const sortedFavs = [...favoriteJNames].sort((a, b) => getActorSortKey(a).localeCompare(getActorSortKey(b), 'ko'));
+        const sortedFavs = [...favoriteJNames].sort((a, b) => {
+            const cmp = getActorSortKey(a).localeCompare(getActorSortKey(b), 'ko');
+            return cmp !== 0 ? cmp : a.localeCompare(b, 'ko');
+        });
 
         // 현재 렌더된 목록과 정렬 순서/구성이 동일하면 아바타·이름만 갱신하고 DOM 재생성 생략
         const existingRows = Array.from(listWrap.querySelectorAll('[data-ltx-local-fav="true"]'));
@@ -1175,6 +1188,8 @@ const LtxActor = (() => {
             row.style.left = 'auto';
             row.style.transform = 'none';
             row.style.display = '';
+            row.style.visibility = '';
+            row.style.opacity = '';
             const nameSpan = row.querySelector('span.name');
             if (nameSpan) {
                 delete nameSpan.dataset.ltxActorBound;
@@ -1206,24 +1221,29 @@ const LtxActor = (() => {
         for (const sp of createdSpans) bindActorSpan(sp);
     }
 
+    function syncPanelFavoriteStars(panel) {
+        if (!panel) return;
+        panel.querySelectorAll('button:not(.fav-toggle):not([data-ltx-local-fav="true"]) .star, .actor:not([data-ltx-local-fav="true"]) .star').forEach(star => {
+            if (star.closest?.('.fav-head, .fav-toggle')) return;
+            const row = star.closest('button, .actor, li');
+            const sp = row?.querySelector?.('span.name');
+            const jName = panelSpanJName(sp);
+            if (!jName) return;
+            const on = favoriteJNames.has(jName);
+            star.classList.toggle('on', on);
+            star.classList.toggle('ltx-fav-on', on);
+            star.setAttribute('aria-pressed', String(on));
+        });
+    }
+
     function syncFavoriteActorsFromPanel() {
         const panel = document.querySelector('#actor-panel');
         if (!panel) return false;
 
-        // 구 구조(.fav-list)와 신 구조(가상 목록의 .star.on 행) 모두에서 수집해 로컬에 병합만 수행
-        const collected = new Set(readNativeFavoriteActors());
-        panel.querySelectorAll('.favs .fav-list span.name, .fav-list span.name').forEach(sp => {
-            const j = panelSpanJName(sp);
-            if (j) collected.add(j);
-        });
-        panel.querySelectorAll('.star.on').forEach(star => {
-            const row = star.closest('button, .actor, li');
-            if (!row || row.dataset?.ltxLocalFav === 'true') return;
-            const sp = row.querySelector?.('span.name');
-            const j = panelSpanJName(sp);
-            if (j) collected.add(j);
-        });
-        const merged = unionFavoriteJNames(collected);
+        // DOM(.star.on) 스크래핑은 가상 스크롤 DOM 재사용 시 비즐겨찾기 배우가 추가되는 버그를 유발하므로
+        // 로컬/네이티브 스토리지(ltx.favActors)만 병합하고 패널 별표 상태만 동기화한다.
+        const merged = unionFavoriteJNames(readNativeFavoriteActors());
+        syncPanelFavoriteStars(panel);
         renderLocalFavoriteRows();
         return merged;
     }
