@@ -1061,8 +1061,12 @@ const LtxActor = (() => {
         const panel = document.querySelector('#actor-panel');
         if (!panel) return;
 
-        // 네이티브 키와 병합하되 로컬을 절대 축소하지 않음 (게스트/레벨 상한 우회)
-        unionFavoriteJNames(readNativeFavoriteActors());
+        // 로컬 저장소(ltx_favorite_actors_v1) + 네이티브 키(ltx.favActors) 전체 병합
+        const storedFavs = LtxUtil.store.get(FAVORITE_ACTORS_CACHE_KEY, []);
+        unionFavoriteJNames([
+            ...(Array.isArray(storedFavs) ? storedFavs : []),
+            ...readNativeFavoriteActors()
+        ]);
         collectPanelActorAvatars(panel);
         highlightPanelFavoriteNames();
 
@@ -1124,13 +1128,18 @@ const LtxActor = (() => {
             return (cached?.kName || jName || '').trim();
         };
 
-        const missing = [...favoriteJNames].filter(n => !renderedFavNames.has(n));
+        const missing = [...favoriteJNames]
+            .filter(n => !renderedFavNames.has(n))
+            .sort((a, b) => getActorSortKey(a).localeCompare(getActorSortKey(b), 'ko'));
+
         if (missing.length > 0) {
             const template = win.querySelector('button.actor .star.on, .actor .star.on')?.closest('button, .actor')
                 || win.querySelector('button.actor')
                 || Array.from(win.children).find(el => el.tagName === 'BUTTON' && !el.classList.contains('fav-toggle') && el.querySelector('span.name'))
                 || Array.from(panel.querySelectorAll('button')).find(el => !el.classList.contains('fav-toggle') && !el.closest('.fav-head') && el.querySelector('span.name'));
             if (template) {
+                const frag = document.createDocumentFragment();
+                const createdSpans = [];
                 for (const jName of missing) {
                     const row = template.cloneNode(true);
                     row.dataset.ltxLocalFav = 'true';
@@ -1147,6 +1156,7 @@ const LtxActor = (() => {
                         nameSpan.setAttribute('title', jName);
                         nameSpan.dataset.ltxJname = jName;
                         nameSpan.classList.add('ltx-local-fav-name');
+                        createdSpans.push(nameSpan);
                     }
                     const star = row.querySelector('.star');
                     if (star) star.classList.add('on');
@@ -1162,9 +1172,10 @@ const LtxActor = (() => {
                         history.pushState(null, '', url.toString());
                         window.dispatchEvent(new PopStateEvent('popstate'));
                     });
-                    favHead.insertAdjacentElement('afterend', row);
-                    if (nameSpan) bindActorSpan(nameSpan);
+                    frag.appendChild(row);
                 }
+                favHead.after(frag);
+                for (const sp of createdSpans) bindActorSpan(sp);
             }
         }
 
