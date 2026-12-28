@@ -1074,16 +1074,9 @@ const LtxActor = (() => {
         const favToggle = panel.querySelector('button.fav-toggle');
         const favOpen = favToggle ? favToggle.classList.contains('open') : Boolean(panel.querySelector('.fav-list'));
         if (!favOpen) {
-            panel.querySelectorAll('[data-ltx-local-fav="true"]').forEach(el => el.remove());
+            panel.querySelectorAll('[data-ltx-local-fav="true"], [data-ltx-local-fav-list="true"]').forEach(el => el.remove());
             return;
         }
-
-        // 즐겨찾기 해제된 로컬 행 제거 및 기존 로컬 행 아바타 갱신
-        panel.querySelectorAll('[data-ltx-local-fav="true"]').forEach(el => {
-            const j = (el.dataset.ltxFavJname || '').trim() || panelSpanJName(el.querySelector('span.name'));
-            if (!j || !favoriteJNames.has(j)) el.remove();
-            else applyRowAvatar(el, j);
-        });
 
         const favHead = favToggle?.closest('#actor-panel > nav > div > div > div')
             || favToggle?.parentElement
@@ -1094,18 +1087,15 @@ const LtxActor = (() => {
         const countEl = panel.querySelector('.fav-count');
         if (countEl) {
             countEl.setAttribute('aria-label', String(favoriteJNames.size));
-            if (/^\D*\d+\D*$/.test(countEl.textContent || '') && countEl.querySelector('.slot-reel')) {
-                // 슬롯릴 구조는 유지하고 aria만 갱신 (텍스트 덮어쓰기는 Vue 재렌더와 충돌)
-            }
         }
 
-        // 일반 목록이 아닌 즐겨찾기 영역에 이미 렌더된 배우만 수집
-        const renderedFavNames = new Set();
-        const nativeFavRows = [];
-        panel.querySelectorAll('.fav-list span.name, [data-ltx-local-fav="true"] span.name').forEach(sp => {
-            const j = panelSpanJName(sp);
-            if (j) renderedFavNames.add(j);
-        });
+        const getActorSortKey = (jName) => {
+            const cached = actorCache.get(jName);
+            return (cached?.kName || jName || '').trim();
+        };
+
+        // 네이티브 즐겨찾기 목록(.fav-list 등)이 함께 노출되어 중복/비정렬되지 않도록 숨김 처리
+        panel.querySelectorAll('.fav-list').forEach(el => { el.style.display = 'none'; });
         let sib = favHead.nextElementSibling;
         while (sib && sib.tagName === 'BUTTON') {
             if (sib.dataset.ltxLocalFav === 'true') {
@@ -1115,105 +1105,91 @@ const LtxActor = (() => {
             const styleAttr = sib.getAttribute('style') || '';
             if (/translateY|top\s*:/i.test(styleAttr)) break;
             if (!sib.querySelector('.star.on')) break;
-            const j = panelSpanJName(sib.querySelector('span.name'));
-            if (j) {
-                renderedFavNames.add(j);
-                nativeFavRows.push(sib);
-            }
+            sib.style.display = 'none';
             sib = sib.nextElementSibling;
         }
 
-        const getActorSortKey = (jName) => {
-            const cached = actorCache.get(jName);
-            return (cached?.kName || jName || '').trim();
-        };
-
-        const missing = [...favoriteJNames]
-            .filter(n => !renderedFavNames.has(n))
-            .sort((a, b) => getActorSortKey(a).localeCompare(getActorSortKey(b), 'ko'));
-
-        if (missing.length > 0) {
-            const template = win.querySelector('button.actor .star.on, .actor .star.on')?.closest('button, .actor')
-                || win.querySelector('button.actor')
-                || Array.from(win.children).find(el => el.tagName === 'BUTTON' && !el.classList.contains('fav-toggle') && el.querySelector('span.name'))
-                || Array.from(panel.querySelectorAll('button')).find(el => !el.classList.contains('fav-toggle') && !el.closest('.fav-head') && el.querySelector('span.name'));
-            if (template) {
-                const frag = document.createDocumentFragment();
-                const createdSpans = [];
-                for (const jName of missing) {
-                    const row = template.cloneNode(true);
-                    row.dataset.ltxLocalFav = 'true';
-                    row.dataset.ltxFavJname = jName;
-                    row.classList.remove('on', 'active', 'selected');
-                    row.style.position = '';
-                    row.style.top = '';
-                    row.style.left = '';
-                    row.style.transform = '';
-                    const nameSpan = row.querySelector('span.name');
-                    if (nameSpan) {
-                        nameSpan.textContent = jName;
-                        nameSpan.setAttribute('lang', 'ja');
-                        nameSpan.setAttribute('title', jName);
-                        nameSpan.dataset.ltxJname = jName;
-                        nameSpan.classList.add('ltx-local-fav-name');
-                        createdSpans.push(nameSpan);
-                    }
-                    const star = row.querySelector('.star');
-                    if (star) star.classList.add('on');
-                    applyRowAvatar(row, jName);
-                    const cntEl = row.querySelector(':scope > i');
-                    if (cntEl) cntEl.textContent = String(actorCountsMap.get(jName) ?? '');
-                    row.addEventListener('click', (e) => {
-                        if (e.target.closest('.star')) return;
-                        const url = new URL(location.href);
-                        url.pathname = '/';
-                        url.search = `?actor=${encodeURIComponent(jName)}`;
-                        url.hash = '';
-                        history.pushState(null, '', url.toString());
-                        window.dispatchEvent(new PopStateEvent('popstate'));
-                    });
-                    frag.appendChild(row);
-                }
-                favHead.after(frag);
-                for (const sp of createdSpans) bindActorSpan(sp);
-            }
+        // 로컬 즐겨찾기 전용 컨테이너(한 번에 전체 생성·한글 ㄱ~ㅎ 정렬)
+        let listWrap = panel.querySelector('[data-ltx-local-fav-list="true"]');
+        if (!listWrap) {
+            listWrap = document.createElement('div');
+            listWrap.dataset.ltxLocalFavList = 'true';
+            listWrap.className = 'ltx-local-fav-list';
+            favHead.after(listWrap);
+        } else if (favHead.nextElementSibling !== listWrap) {
+            favHead.after(listWrap);
         }
 
-        // 즐겨찾기 행을 항상 한글 ㄱ~ㅎ 순으로 정렬
-        const favRowsToSort = [
-            ...Array.from(panel.querySelectorAll('[data-ltx-local-fav="true"]')),
-            ...nativeFavRows
-        ];
-        if (favRowsToSort.length > 1) {
-            const getRowJName = (row) => (row.dataset?.ltxFavJname || '').trim() || panelSpanJName(row.querySelector('span.name'));
-            const sortedRows = [...favRowsToSort].sort((a, b) => {
-                const ka = getActorSortKey(getRowJName(a));
-                const kb = getActorSortKey(getRowJName(b));
-                return ka.localeCompare(kb, 'ko');
+        // 기존에 컨테이너 밖에 남아있던 로컬 행 정리
+        panel.querySelectorAll('[data-ltx-local-fav="true"]').forEach(el => {
+            if (el.parentElement !== listWrap) el.remove();
+        });
+
+        const sortedFavs = [...favoriteJNames].sort((a, b) => getActorSortKey(a).localeCompare(getActorSortKey(b), 'ko'));
+
+        // 현재 렌더된 목록과 정렬 순서/구성이 동일하면 아바타·이름만 갱신하고 DOM 재생성 생략
+        const existingRows = Array.from(listWrap.querySelectorAll('[data-ltx-local-fav="true"]'));
+        const existingNames = existingRows.map(el => (el.dataset.ltxFavJname || '').trim());
+        const sameOrder = existingNames.length === sortedFavs.length
+            && existingNames.every((n, idx) => n === sortedFavs[idx]);
+
+        if (sameOrder) {
+            for (const row of existingRows) {
+                const jName = (row.dataset.ltxFavJname || '').trim();
+                applyRowAvatar(row, jName);
+                const sp = row.querySelector('span.name');
+                if (sp) bindActorSpan(sp);
+            }
+            return;
+        }
+
+        const template = win.querySelector('button.actor .star.on, .actor .star.on')?.closest('button, .actor')
+            || win.querySelector('button.actor')
+            || Array.from(win.children).find(el => el.tagName === 'BUTTON' && !el.classList.contains('fav-toggle') && el.querySelector('span.name'))
+            || Array.from(panel.querySelectorAll('button')).find(el => !el.classList.contains('fav-toggle') && !el.closest('.fav-head') && !el.closest('[data-ltx-local-fav-list="true"]') && el.querySelector('span.name'));
+        if (!template) return;
+
+        const frag = document.createDocumentFragment();
+        const createdSpans = [];
+        for (const jName of sortedFavs) {
+            const row = template.cloneNode(true);
+            row.dataset.ltxLocalFav = 'true';
+            row.dataset.ltxFavJname = jName;
+            row.classList.remove('on', 'active', 'selected');
+            row.style.position = 'relative';
+            row.style.top = 'auto';
+            row.style.left = 'auto';
+            row.style.transform = 'none';
+            row.style.display = '';
+            const nameSpan = row.querySelector('span.name');
+            if (nameSpan) {
+                delete nameSpan.dataset.ltxActorBound;
+                delete nameSpan.dataset.ltxActorApplied;
+                nameSpan.textContent = jName;
+                nameSpan.setAttribute('lang', 'ja');
+                nameSpan.setAttribute('title', jName);
+                nameSpan.dataset.ltxJname = jName;
+                nameSpan.classList.add('ltx-local-fav-name');
+                createdSpans.push(nameSpan);
+            }
+            const star = row.querySelector('.star');
+            if (star) star.classList.add('on');
+            applyRowAvatar(row, jName);
+            const cntEl = row.querySelector(':scope > i');
+            if (cntEl) cntEl.textContent = String(actorCountsMap.get(jName) ?? '');
+            row.addEventListener('click', (e) => {
+                if (e.target.closest('.star')) return;
+                const url = new URL(location.href);
+                url.pathname = '/';
+                url.search = `?actor=${encodeURIComponent(jName)}`;
+                url.hash = '';
+                history.pushState(null, '', url.toString());
+                window.dispatchEvent(new PopStateEvent('popstate'));
             });
-            let anchor = favHead;
-            for (const row of sortedRows) {
-                if (anchor.nextElementSibling !== row) {
-                    anchor.insertAdjacentElement('afterend', row);
-                }
-                anchor = row;
-            }
+            frag.appendChild(row);
         }
-
-        const favListEl = panel.querySelector('.fav-list');
-        if (favListEl) {
-            const listRows = Array.from(favListEl.children).filter(el => el.tagName === 'BUTTON' || el.classList?.contains('actor'));
-            if (listRows.length > 1) {
-                const sortedList = [...listRows].sort((a, b) => {
-                    const ka = getActorSortKey(panelSpanJName(a.querySelector('span.name')));
-                    const kb = getActorSortKey(panelSpanJName(b.querySelector('span.name')));
-                    return ka.localeCompare(kb, 'ko');
-                });
-                sortedList.forEach((row, idx) => {
-                    if (favListEl.children[idx] !== row) favListEl.appendChild(row);
-                });
-            }
-        }
+        listWrap.replaceChildren(frag);
+        for (const sp of createdSpans) bindActorSpan(sp);
     }
 
     function syncFavoriteActorsFromPanel() {

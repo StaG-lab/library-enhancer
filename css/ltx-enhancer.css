@@ -1580,6 +1580,23 @@ dialog.viewer[data-ltx-user-viewer="true"] p b {
     flex-wrap: wrap;
 }
 
+/* 로컬 즐겨찾기 배우 전용 컨테이너 (가상 스크롤 중첩/반복 방지) */
+#actor-panel .ltx-local-fav-list {
+    position: relative !important;
+    display: flex !important;
+    flex-direction: column !important;
+    width: 100% !important;
+    z-index: 2;
+}
+
+#actor-panel .ltx-local-fav-list > [data-ltx-local-fav="true"] {
+    position: relative !important;
+    top: auto !important;
+    left: auto !important;
+    transform: none !important;
+    width: 100% !important;
+}
+
 /* 즐겨찾기 배우 이름(span.name) 노란색 강조 (로컬 즐겨찾기 멤버에만 .ltx-local-fav-name 부여) */
 #actor-panel > nav > div > div > button > span.name.ltx-local-fav-name,
 #actor-panel span.name.ltx-local-fav-name,
@@ -1612,9 +1629,10 @@ button.tag-fav[aria-pressed="true"] svg {
     fill: currentColor !important;
 }
 
-/* 카드 하단 복사 버튼 옆 상세 페이지 아이콘 버튼 (copy-multi와 겹침 방지) */
+/* 카드 하단 복사 버튼 옆 상세 페이지 아이콘 버튼 (copy-multi와 겹침 방지, button.btn.add-btn은 아랫줄 배치) */
 article.card .body .actions {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 6px;
 }
@@ -1627,6 +1645,11 @@ article.card .body .actions .copy-btn {
 article.card .body .actions .copy-group,
 article.card .body .actions .copy-multi {
     flex: 0 0 auto;
+}
+
+article.card .body .actions button.btn.add-btn {
+    flex: 1 0 100%;
+    width: 100%;
 }
 
 article.card .body .actions a.ltx-detail-icon-btn {
