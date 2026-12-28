@@ -1057,6 +1057,8 @@ const LtxActor = (() => {
         });
     }
 
+    let lastFavPanelOpen = false;
+
     function renderLocalFavoriteRows() {
         const panel = document.querySelector('#actor-panel');
         if (!panel) return;
@@ -1071,8 +1073,12 @@ const LtxActor = (() => {
         highlightPanelFavoriteNames();
 
         // 즐겨찾기 섹션이 펼쳐진 경우에만 리스트 행 표시 (.fav-toggle.open)
+        // 가상 스크롤로 fav-toggle이 DOM에서 언마운트되어도 직전 열림 상태(lastFavPanelOpen)를 유지해 목록이 수축하지 않도록 함
         const favToggle = panel.querySelector('button.fav-toggle');
-        const favOpen = favToggle ? favToggle.classList.contains('open') : Boolean(panel.querySelector('.fav-list'));
+        if (favToggle) {
+            lastFavPanelOpen = favToggle.classList.contains('open');
+        }
+        const favOpen = favToggle ? lastFavPanelOpen : (lastFavPanelOpen || Boolean(panel.querySelector('.fav-list')));
         if (!favOpen) {
             panel.querySelectorAll('[data-ltx-local-fav="true"], [data-ltx-local-fav-list="true"]').forEach(el => el.remove());
             return;
@@ -1081,8 +1087,11 @@ const LtxActor = (() => {
         const favHead = favToggle?.closest('#actor-panel > nav > div > div > div')
             || favToggle?.parentElement
             || panel.querySelector('.fav-head');
-        const win = favHead?.parentElement || panel.querySelector('.virtual-window') || panel.querySelector('nav');
-        if (!favHead || !win) return;
+        const win = favHead?.parentElement
+            || panel.querySelector('#actor-panel > nav > div > div')
+            || panel.querySelector('.virtual-window')
+            || panel.querySelector('nav');
+        if (!win) return;
 
         const countEl = panel.querySelector('.fav-count');
         if (countEl) {
@@ -1096,17 +1105,19 @@ const LtxActor = (() => {
 
         // 네이티브 즐겨찾기 목록(.fav-list 등)이 함께 노출되어 중복/비정렬되지 않도록 숨김 처리
         panel.querySelectorAll('.fav-list').forEach(el => { el.style.display = 'none'; });
-        let sib = favHead.nextElementSibling;
-        while (sib && sib.tagName === 'BUTTON') {
-            if (sib.dataset.ltxLocalFav === 'true') {
+        if (favHead) {
+            let sib = favHead.nextElementSibling;
+            while (sib && sib.tagName === 'BUTTON') {
+                if (sib.dataset.ltxLocalFav === 'true') {
+                    sib = sib.nextElementSibling;
+                    continue;
+                }
+                const styleAttr = sib.getAttribute('style') || '';
+                if (/translateY|top\s*:/i.test(styleAttr)) break;
+                if (!sib.querySelector('.star.on')) break;
+                sib.style.display = 'none';
                 sib = sib.nextElementSibling;
-                continue;
             }
-            const styleAttr = sib.getAttribute('style') || '';
-            if (/translateY|top\s*:/i.test(styleAttr)) break;
-            if (!sib.querySelector('.star.on')) break;
-            sib.style.display = 'none';
-            sib = sib.nextElementSibling;
         }
 
         // 로컬 즐겨찾기 전용 컨테이너(한 번에 전체 생성·한글 ㄱ~ㅎ 정렬)
@@ -1115,9 +1126,12 @@ const LtxActor = (() => {
             listWrap = document.createElement('div');
             listWrap.dataset.ltxLocalFavList = 'true';
             listWrap.className = 'ltx-local-fav-list';
+            if (favHead) favHead.after(listWrap);
+            else win.prepend(listWrap);
+        } else if (favHead && favHead.nextElementSibling !== listWrap) {
             favHead.after(listWrap);
-        } else if (favHead.nextElementSibling !== listWrap) {
-            favHead.after(listWrap);
+        } else if (!favHead && win.firstElementChild !== listWrap) {
+            win.prepend(listWrap);
         }
 
         // 기존에 컨테이너 밖에 남아있던 로컬 행 정리
