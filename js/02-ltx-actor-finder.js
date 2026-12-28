@@ -267,8 +267,51 @@ const LtxActor = (() => {
         else favoriteJNames.add(clean);
         saveFavoriteJNames();
         refreshAllTagNames();
+        syncFavoriteButtons();
         renderLocalFavoriteRows();
+        requestAnimationFrame(() => syncFavoriteButtons());
         return favoriteJNames.has(clean);
+    }
+
+    function resolveFavActorJName(controlEl) {
+        if (!controlEl) return '';
+
+        const tools = controlEl.closest?.('.actor-tools');
+        if (tools) {
+            const urlActor = new URLSearchParams(location.search).get('actor');
+            if (urlActor && urlActor.trim()) return urlActor.trim();
+            const nameEl = tools.querySelector('span.name, span[lang]');
+            const fromSpan = (nameEl?.dataset?.ltxJname || '').trim() || extractOriginalJNameFromSpan(nameEl);
+            if (fromSpan) return fromSpan;
+        }
+
+        const tagBtn = controlEl.parentElement?.querySelector?.('.tag-name')
+            || controlEl.closest?.('.tag')?.querySelector?.('.tag-name');
+        const tagJName = (tagBtn?.dataset?.ltxJname || tagBtn?.getAttribute?.('title') || '').trim();
+        if (tagJName && controlEl.closest?.('article.card, .who, .tag')) return tagJName;
+
+        const row = controlEl.closest?.('button, .actor, li, article.card, div');
+        const nameSpan = row?.querySelector?.('span.name');
+        const spanJName = (nameSpan?.dataset?.ltxJname || '').trim() || panelSpanJName(nameSpan);
+        if (spanJName) return spanJName;
+
+        if (tagJName) return tagJName;
+        return '';
+    }
+
+    function syncFavoriteButtons() {
+        document.querySelectorAll('button.fav-btn:not(.block-actor):not(.copy-actor), button.tag-fav, .star').forEach(el => {
+            const jName = resolveFavActorJName(el);
+            if (!jName) return;
+            const on = favoriteJNames.has(jName);
+            el.classList.toggle('on', on);
+            el.setAttribute('aria-pressed', String(on));
+            const svg = el.querySelector?.('svg');
+            if (svg) {
+                svg.setAttribute('fill', on ? 'currentColor' : 'none');
+                svg.querySelectorAll?.('use').forEach(use => use.setAttribute('fill', on ? 'currentColor' : 'none'));
+            }
+        });
     }
 
     function setFavoriteJNames(nextSet) {
@@ -958,6 +1001,14 @@ const LtxActor = (() => {
         unionFavoriteJNames(readNativeFavoriteActors());
         highlightPanelFavoriteNames();
 
+        // 즐겨찾기 섹션이 펼쳐진 경우에만 리스트 행 표시 (.fav-toggle.open)
+        const favToggle = panel.querySelector('button.fav-toggle');
+        const favOpen = favToggle ? favToggle.classList.contains('open') : Boolean(panel.querySelector('.fav-list'));
+        if (!favOpen) {
+            panel.querySelectorAll('[data-ltx-local-fav="true"]').forEach(el => el.remove());
+            return;
+        }
+
         const favHead = panel.querySelector('.fav-head');
         const win = panel.querySelector('.virtual-window') || panel.querySelector('nav');
         if (!favHead || !win) return;
@@ -1036,17 +1087,21 @@ const LtxActor = (() => {
         if (favInterceptInstalled) return;
         favInterceptInstalled = true;
         document.addEventListener('click', (e) => {
-            const starEl = e.target.closest?.('.star, [title*="즐겨찾기"]');
+            const starEl = e.target.closest?.('.star, button.fav-btn:not(.block-actor):not(.copy-actor), button.tag-fav, [title*="즐겨찾기"]');
             if (!starEl) return;
-            const inPanel = starEl.closest('#actor-panel');
-            const row = starEl.closest('button, .actor, li, article.card, div');
-            const nameSpan = row?.querySelector?.('span.name, .tag-name');
-            const jName = panelSpanJName(nameSpan?.tagName === 'SPAN' ? nameSpan : null)
-                || (nameSpan?.dataset?.ltxJname || nameSpan?.getAttribute?.('title') || '').trim();
-            if (!jName || (!inPanel && !/즐겨찾기/.test(starEl.getAttribute('title') || starEl.getAttribute('aria-label') || ''))) return;
+            if (starEl.classList?.contains('block-actor') || starEl.classList?.contains('copy-actor')) return;
+            if (starEl.closest?.('.fav-head, .fav-toggle')) return;
+            // 차단/복사 버튼은 즐겨찾기 토글이 아님
+            const label = `${starEl.getAttribute?.('title') || ''} ${starEl.getAttribute?.('aria-label') || ''}`;
+            if (starEl.tagName === 'BUTTON' && !starEl.classList.contains('fav-btn') && !starEl.classList.contains('tag-fav') && !/즐겨찾기|favorite|收藏|お気に入り/i.test(label)) return;
+
+            const jName = resolveFavActorJName(starEl);
+            if (!jName) return;
             e.preventDefault();
             e.stopPropagation();
             toggleFavoriteJName(jName);
+            // 클릭한 버튼 상태 즉시 반영 (Vue 재렌더가 덮어도 syncFavoriteButtons 재적용)
+            syncFavoriteButtons();
             renderLocalFavoriteRows();
         }, true);
     }
@@ -1114,7 +1169,7 @@ const LtxActor = (() => {
             subtree: true,
             characterData: true,
             attributes: true,
-            attributeFilter: ['lang', 'title']
+            attributeFilter: ['lang', 'title', 'class']
         });
     }
 
@@ -1467,6 +1522,8 @@ const LtxActor = (() => {
         renameActor,
         renderLocalFavoriteRows,
         highlightPanelFavoriteNames,
+        syncFavoriteButtons,
+        resolveFavActorJName,
         enqueueLookup,
         bindActorSpan,
         batchLookupUnfetched,
