@@ -185,6 +185,53 @@ const IS_BG_SYNC_FRAME = IS_LTX_HOST && ((window.name === 'ltx_bg_sync_win')
     || location.hash.includes('ltx_bg_sync=1'));
 const bgSyncChannel = (IS_LTX_HOST && typeof BroadcastChannel === 'function') ? new BroadcastChannel('ltx_bg_sync_v1') : null;
 
+if (IS_BG_SYNC_FRAME) {
+    const captureLinksAndSuppress = (msg) => {
+        const text = String(msg ?? '');
+        const found = extractClaimedLinksFromPayload(text);
+        if (found.length > 0 && bgSyncChannel && typeof bgSyncChannel._notifyClaimResult === 'function') {
+            bgSyncChannel._notifyClaimResult(found);
+        }
+    };
+    const targets = [window];
+    if (typeof unsafeWindow !== 'undefined' && unsafeWindow && unsafeWindow !== window) targets.push(unsafeWindow);
+    for (const winObj of targets) {
+        try {
+            const origAlert = winObj.alert?.bind(winObj);
+            winObj.alert = function (msg) {
+                captureLinksAndSuppress(msg);
+                if (/수동으로\s*복사|manual|copy|magnet:|ed2k:\/\//i.test(String(msg ?? ''))) return;
+                return origAlert ? origAlert(msg) : undefined;
+            };
+        } catch (_) { }
+        try {
+            const origPrompt = winObj.prompt?.bind(winObj);
+            winObj.prompt = function (msg, defaultVal) {
+                captureLinksAndSuppress(`${msg ?? ''}\n${defaultVal ?? ''}`);
+                if (/수동으로\s*복사|manual|copy|magnet:|ed2k:\/\//i.test(`${msg ?? ''} ${defaultVal ?? ''}`)) {
+                    return defaultVal ?? '';
+                }
+                return origPrompt ? origPrompt(msg, defaultVal) : null;
+            };
+        } catch (_) { }
+        try {
+            if (winObj.navigator?.clipboard) {
+                const origWriteText = winObj.navigator.clipboard.writeText?.bind(winObj.navigator.clipboard);
+                Object.defineProperty(winObj.navigator.clipboard, 'writeText', {
+                    configurable: true,
+                    value: async (text) => {
+                        captureLinksAndSuppress(text);
+                        try {
+                            if (origWriteText) await origWriteText(text);
+                        } catch (_) { }
+                        return undefined;
+                    }
+                });
+            }
+        } catch (_) { }
+    }
+}
+
 if (IS_BG_SYNC_FRAME && bgSyncChannel) {
     let navFallbackTimer = null;
     let activeClaimWaiters = [];
