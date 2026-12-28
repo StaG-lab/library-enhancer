@@ -9,6 +9,7 @@ const LtxActor = (() => {
     const NODATA_CACHE_KEY = 'ltx_avdbs_nodata_cache_v1';
     const IGNORED_CACHE_KEY = 'ltx_avdbs_ignored_cache_v1';
     const ACTOR_NAV_COUNT_CACHE_KEY = 'ltx_actor_nav_count_cache_v1';
+    const ACTOR_AVATARS_CACHE_KEY = 'ltx_actor_avatars_v1';
     const FAVORITE_ACTORS_CACHE_KEY = 'ltx_favorite_actors_v1';
     const SEARCH_INSERT_MODE_KEY = 'ltx_koen_insert_mode_v1';
     const QUEUE_PAUSED_KEY = 'ltx_avdbs_queue_paused_v1';
@@ -76,6 +77,7 @@ const LtxActor = (() => {
     const noDataCache = new Set();
     const ignoredCache = new Set();
     const actorCountsMap = new Map();
+    const actorAvatarsMap = new Map();
     const favoriteJNames = new Set();
 
     const pendingQueue = [];
@@ -147,6 +149,15 @@ const LtxActor = (() => {
                 const clean = jName.trim();
                 const num = Number(cnt);
                 if (clean && Number.isFinite(num) && num >= 0) actorCountsMap.set(clean, num);
+            }
+        }
+
+        const rawAvatars = LtxUtil.store.get(ACTOR_AVATARS_CACHE_KEY, {});
+        if (rawAvatars && typeof rawAvatars === 'object') {
+            for (const [jName, src] of Object.entries(rawAvatars)) {
+                const clean = jName.trim();
+                const url = typeof src === 'string' ? src.trim() : '';
+                if (clean && url) actorAvatarsMap.set(clean, url);
             }
         }
 
@@ -230,6 +241,47 @@ const LtxActor = (() => {
 
     function saveActorCountsMap() {
         LtxUtil.store.set(ACTOR_NAV_COUNT_CACHE_KEY, Object.fromEntries(actorCountsMap.entries()));
+    }
+
+    let _saveAvatarsTimer = null;
+    function saveActorAvatarsMap() {
+        if (_saveAvatarsTimer !== null) clearTimeout(_saveAvatarsTimer);
+        _saveAvatarsTimer = setTimeout(() => {
+            LtxUtil.store.set(ACTOR_AVATARS_CACHE_KEY, Object.fromEntries(actorAvatarsMap.entries()));
+            _saveAvatarsTimer = null;
+        }, 500);
+    }
+
+    function applyRowAvatar(row, jName) {
+        const avatarImg = row?.querySelector?.('span.avatar > img, .avatar img');
+        if (!avatarImg) return;
+        const avatarUrl = actorAvatarsMap.get(jName) || '';
+        if (avatarUrl) {
+            if (avatarImg.getAttribute('src') !== avatarUrl) avatarImg.setAttribute('src', avatarUrl);
+            avatarImg.setAttribute('alt', jName);
+            avatarImg.style.display = '';
+        } else {
+            avatarImg.removeAttribute('src');
+            avatarImg.style.display = 'none';
+        }
+    }
+
+    function collectPanelActorAvatars(panel) {
+        if (!panel) return;
+        let changed = false;
+        panel.querySelectorAll('button:not([data-ltx-local-fav="true"]), .actor:not([data-ltx-local-fav="true"])').forEach(row => {
+            if (row.classList?.contains('fav-toggle') || row.closest?.('.fav-head')) return;
+            const sp = row.querySelector?.('span.name');
+            const jName = panelSpanJName(sp);
+            if (!jName) return;
+            const img = row.querySelector?.('span.avatar > img, .avatar img');
+            const src = (img?.getAttribute?.('src') || img?.currentSrc || '').trim();
+            if (src && !src.startsWith('data:') && actorAvatarsMap.get(jName) !== src) {
+                actorAvatarsMap.set(jName, src);
+                changed = true;
+            }
+        });
+        if (changed) saveActorAvatarsMap();
     }
 
     const NATIVE_FAV_KEY = 'ltx.favActors';
@@ -1011,6 +1063,7 @@ const LtxActor = (() => {
 
         // 네이티브 키와 병합하되 로컬을 절대 축소하지 않음 (게스트/레벨 상한 우회)
         unionFavoriteJNames(readNativeFavoriteActors());
+        collectPanelActorAvatars(panel);
         highlightPanelFavoriteNames();
 
         // 즐겨찾기 섹션이 펼쳐진 경우에만 리스트 행 표시 (.fav-toggle.open)
@@ -1021,10 +1074,11 @@ const LtxActor = (() => {
             return;
         }
 
-        // 즐겨찾기 해제된 로컬 행 제거
+        // 즐겨찾기 해제된 로컬 행 제거 및 기존 로컬 행 아바타 갱신
         panel.querySelectorAll('[data-ltx-local-fav="true"]').forEach(el => {
             const j = (el.dataset.ltxFavJname || '').trim() || panelSpanJName(el.querySelector('span.name'));
             if (!j || !favoriteJNames.has(j)) el.remove();
+            else applyRowAvatar(el, j);
         });
 
         const favHead = favToggle?.closest('#actor-panel > nav > div > div > div')
@@ -1088,6 +1142,7 @@ const LtxActor = (() => {
             }
             const star = row.querySelector('.star');
             if (star) star.classList.add('on');
+            applyRowAvatar(row, jName);
             const cntEl = row.querySelector(':scope > i');
             if (cntEl) cntEl.textContent = String(actorCountsMap.get(jName) ?? '');
             row.addEventListener('click', (e) => {

@@ -7,6 +7,75 @@ const decoder = new TextDecoder('utf-8', { fatal: true });
 let baseMetadata = null;
 let latestTotal = 0;
 
+function extractClaimedLinksFromPayload(obj) {
+    const out = [];
+    const seen = new Set();
+    const visit = (val) => {
+        if (val == null) return;
+        if (typeof val === 'string') {
+            const parts = val
+                .split(/\r?\n|\s+(?=(?:magnet:|ed2k:\/\/))|(?=(?:magnet:|ed2k:\/\/))/i)
+                .map(s => s.trim())
+                .filter(Boolean);
+            for (const p of parts) {
+                if (/^(?:magnet:|ed2k:\/\/)/i.test(p) && !seen.has(p)) {
+                    seen.add(p);
+                    out.push(p);
+                }
+            }
+            return;
+        }
+        if (Array.isArray(val)) {
+            val.forEach(visit);
+            return;
+        }
+        if (typeof val === 'object') {
+            for (const [k, v] of Object.entries(val)) {
+                if (typeof v === 'string' && /^(?:link|url|uri|magnet|ed2k|href|value)$/i.test(k) && v.trim()) {
+                    const s = v.trim();
+                    if (/^(?:magnet:|ed2k:\/\/|https?:\/\/)/i.test(s) && !seen.has(s)) {
+                        seen.add(s);
+                        out.push(s);
+                    }
+                }
+                visit(v);
+            }
+        }
+    };
+    visit(obj);
+    return out;
+}
+
+const recentClaimedCodes = [];
+
+function applyClaimedLinksToIdb(codeHint, links) {
+    if (!Array.isArray(links) || !links.length || typeof LtxIDB === 'undefined' || !LtxIDB.items) return;
+    const rawCode = String(codeHint || '').trim();
+    if (!rawCode) return;
+    const norm = LtxUtil.normalizeCode(rawCode);
+    let item = LtxIDB.items.get(rawCode) || LtxIDB.items.get(norm) || null;
+    if (!item) {
+        for (const [k, v] of LtxIDB.items.entries()) {
+            if (LtxUtil.normalizeCode(k) === norm) { item = v; break; }
+        }
+    }
+    const prevLinks = extractLinkLinesFromObject(item || {});
+    const merged = [];
+    const seen = new Set();
+    for (const l of [...prevLinks, ...links]) {
+        if (l && !seen.has(l)) { seen.add(l); merged.push(l); }
+    }
+    if (!merged.length || (item && merged.length === prevLinks.length)) return;
+    const nextItem = {
+        ...(item || { code: rawCode }),
+        code: item?.code || rawCode,
+        link: merged.join('\n'),
+        links: merged
+    };
+    LtxIDB.items.set(nextItem.code, nextItem);
+    LtxIDB.queueUpsert(nextItem);
+}
+
 function extractLinkLinesFromObject(obj) {
     if (!obj || typeof obj !== 'object') return [];
     const candidates = [
@@ -118,24 +187,144 @@ const bgSyncChannel = (IS_LTX_HOST && typeof BroadcastChannel === 'function') ? 
 
 if (IS_BG_SYNC_FRAME && bgSyncChannel) {
     let navFallbackTimer = null;
-    bgSyncChannel.addEventListener('message', (e) => {
-        const msg = e.data;
-        if (!msg || msg.type !== 'LTX_BG_SYNC_NAVIGATE' || !msg.code) return;
-        if (navFallbackTimer) { clearTimeout(navFallbackTimer); navFallbackTimer = null; }
-        const targetPath = `/?q=${encodeURIComponent(msg.code)}#ltx_bg_sync=1`;
-        let navigatedBySpa = false;
-        try {
-            history.pushState(null, '', targetPath);
-            window.dispatchEvent(new PopStateEvent('popstate'));
-            navigatedBySpa = true;
-        } catch (_) { }
-        if (!navigatedBySpa) {
-            location.href = `https://ltxlib.dpdns.org${targetPath}`;
-        } else {
-            navFallbackTimer = setTimeout(() => {
-                location.href = `https://ltxlib.dpdns.org${targetPath}`;
-            }, 3000);
+    let activeClaimWaiters = [];
+
+    const notifyClaimResult = (links) => {
+        if (!Array.isArray(links) || !links.length) return;
+        for (const fn of activeClaimWaiters) {
+            try { fn(links); } catch (_) { }
         }
+    };
+    bgSyncChannel._notifyClaimResult = notifyClaimResult;
+
+    const postSyncMsg = (payload) => {
+        try { bgSyncChannel.postMessage(payload); } catch (_) { }
+        const syncTarget = (window.opener && !window.opener.closed) ? window.opener : (window.self !== window.top ? window.top : null);
+        if (syncTarget) {
+            try { syncTarget.postMessage(payload, location.origin); } catch (_) { }
+        }
+    };
+
+    const waitForClaimLinks = (timeoutMs = 2000) => new Promise((resolve) => {
+        let done = false;
+        const onRes = (links) => {
+            if (done) return;
+            done = true;
+            activeClaimWaiters = activeClaimWaiters.filter(f => f !== onRes);
+            clearTimeout(timer);
+            resolve(links);
+        };
+        const timer = setTimeout(() => {
+            if (done) return;
+            done = true;
+            activeClaimWaiters = activeClaimWaiters.filter(f => f !== onRes);
+            resolve([]);
+        }, timeoutMs);
+        activeClaimWaiters.push(onRes);
+    });
+
+    const findMatchingCard = (normCode) => {
+        for (const article of document.querySelectorAll('article[data-code]')) {
+            const attrCode = (article.getAttribute('data-code') || '').trim();
+            if (attrCode && LtxUtil.normalizeCode(attrCode) === normCode) return article;
+        }
+        return null;
+    };
+
+    const handleBgClaimLinks = async (code) => {
+        const normCode = LtxUtil.normalizeCode(code);
+        const collected = [];
+        const seen = new Set();
+        const addLinks = (arr) => {
+            for (const l of arr || []) {
+                if (l && !seen.has(l)) { seen.add(l); collected.push(l); }
+            }
+        };
+
+        try {
+            // 카드가 렌더될 때까지 대기 (최대 2.5초)
+            let article = null;
+            const cardDeadline = Date.now() + 2500;
+            while (Date.now() <= cardDeadline) {
+                article = findMatchingCard(normCode);
+                if (article) break;
+                const detailBtns = document.querySelectorAll('div.resource-acts > button.res-btn.copy-btn');
+                if (detailBtns.length > 0) break;
+                await new Promise(r => setTimeout(r, 120));
+            }
+
+            if (article) {
+                const multiBtn = article.querySelector('div.actions > div.copy-group > button.btn.copy-multi, button.btn.copy-multi');
+                if (multiBtn) {
+                    multiBtn.click();
+                    // 모달(dialog) 내 copy-act 버튼 대기 (최대 1.5초)
+                    let actBtns = [];
+                    const dlgDeadline = Date.now() + 1500;
+                    while (Date.now() <= dlgDeadline) {
+                        actBtns = Array.from(document.querySelectorAll('dialog ul > li > div.res-acts > button.act.copy-act, dialog button.act.copy-act'));
+                        if (actBtns.length > 0) break;
+                        await new Promise(r => setTimeout(r, 80));
+                    }
+                    for (const actBtn of actBtns) {
+                        const waitP = waitForClaimLinks(2500);
+                        actBtn.click();
+                        const got = await waitP;
+                        addLinks(got);
+                        await new Promise(r => setTimeout(r, 150));
+                    }
+                    document.querySelectorAll('dialog[open]').forEach(dlg => {
+                        try { dlg.close?.(); } catch (_) { }
+                    });
+                } else {
+                    const copyBtn = article.querySelector('div.actions > button.btn.copy-btn, button.btn.copy-btn');
+                    if (copyBtn) {
+                        const waitP = waitForClaimLinks(2500);
+                        copyBtn.click();
+                        const got = await waitP;
+                        addLinks(got);
+                    }
+                }
+            } else {
+                const detailBtns = Array.from(document.querySelectorAll('div.resource-acts > button.res-btn.copy-btn'));
+                for (const btn of detailBtns) {
+                    const waitP = waitForClaimLinks(2500);
+                    btn.click();
+                    const got = await waitP;
+                    addLinks(got);
+                    await new Promise(r => setTimeout(r, 150));
+                }
+            }
+        } catch (_) { }
+
+        postSyncMsg({ type: 'LTX_BG_CLAIM_DONE', code, links: collected });
+    };
+
+    const onBgCmd = (msg) => {
+        if (!msg || !msg.type) return;
+        if (msg.type === 'LTX_BG_SYNC_NAVIGATE' && msg.code) {
+            if (navFallbackTimer) { clearTimeout(navFallbackTimer); navFallbackTimer = null; }
+            const targetPath = `/?q=${encodeURIComponent(msg.code)}#ltx_bg_sync=1`;
+            let navigatedBySpa = false;
+            try {
+                history.pushState(null, '', targetPath);
+                window.dispatchEvent(new PopStateEvent('popstate'));
+                navigatedBySpa = true;
+            } catch (_) { }
+            if (!navigatedBySpa) {
+                location.href = `https://ltxlib.dpdns.org${targetPath}`;
+            } else {
+                navFallbackTimer = setTimeout(() => {
+                    location.href = `https://ltxlib.dpdns.org${targetPath}`;
+                }, 3000);
+            }
+        } else if (msg.type === 'LTX_BG_CLAIM_LINKS' && msg.code) {
+            handleBgClaimLinks(msg.code);
+        }
+    };
+
+    bgSyncChannel.addEventListener('message', (e) => onBgCmd(e.data));
+    window.addEventListener('message', (e) => {
+        if (e.origin === location.origin) onBgCmd(e.data);
     });
     bgSyncChannel._clearNavFallback = () => {
         if (navFallbackTimer) { clearTimeout(navFallbackTimer); navFallbackTimer = null; }
@@ -184,7 +373,22 @@ if (IS_LTX_HOST) {
                         plainBuffer = await new Response(stream).arrayBuffer();
                     }
                     const parsed = JSON.parse(decoder.decode(plainBuffer));
-                    if (IS_BG_SYNC_FRAME && aad[4].startsWith('/api/items')) {
+                    if (aad[4].startsWith('/api/resources/claim')) {
+                        const claimedLinks = extractClaimedLinksFromPayload(parsed);
+                        if (IS_BG_SYNC_FRAME) {
+                            if (bgSyncChannel && typeof bgSyncChannel._notifyClaimResult === 'function') {
+                                bgSyncChannel._notifyClaimResult(claimedLinks);
+                            }
+                            const payload = { type: 'LTX_API_CLAIM_RESULT', links: claimedLinks };
+                            if (bgSyncChannel) bgSyncChannel.postMessage(payload);
+                            const syncTarget = (window.opener && !window.opener.closed) ? window.opener : (window.self !== window.top ? window.top : null);
+                            if (syncTarget) syncTarget.postMessage(payload, location.origin);
+                        } else if (claimedLinks.length > 0) {
+                            const codeFromPayload = parsed?.code || parsed?.items?.[0]?.code || parsed?.data?.code || recentClaimedCodes.shift() || '';
+                            if (codeFromPayload) applyClaimedLinksToIdb(codeFromPayload, claimedLinks);
+                            mergeResponseData(parsed);
+                        }
+                    } else if (IS_BG_SYNC_FRAME && aad[4].startsWith('/api/items')) {
                         if (bgSyncChannel && typeof bgSyncChannel._clearNavFallback === 'function') bgSyncChannel._clearNavFallback();
                         const payload = {
                             type: 'LTX_API_ITEMS_SYNC',
@@ -204,15 +408,31 @@ if (IS_LTX_HOST) {
         return decryptedBuffer;
     };
 
-    // 비암호화 JSON API 응답(/api/*)에서도 작품/링크 데이터를 비동기 수집
-    if (!IS_BG_SYNC_FRAME && typeof window.fetch === 'function') {
+    // 비암호화 JSON API 응답(/api/*)에서도 작품/링크 데이터를 비동기 수집 + claim 요청 code 추적
+    if (typeof window.fetch === 'function') {
         const origFetch = window.fetch.bind(window);
         window.fetch = async function (...args) {
+            try {
+                const reqUrl = typeof args[0] === 'string' ? args[0] : (args[0]?.url || '');
+                const parsedUrl = reqUrl ? new URL(reqUrl, location.origin) : null;
+                if (!IS_BG_SYNC_FRAME && parsedUrl && parsedUrl.origin === location.origin && parsedUrl.pathname.startsWith('/api/resources/claim')) {
+                    const bodyStr = typeof args[1]?.body === 'string' ? args[1].body : '';
+                    if (bodyStr) {
+                        const reqJson = JSON.parse(bodyStr);
+                        const reqCode = reqJson?.items?.[0]?.code || reqJson?.code || '';
+                        if (reqCode) {
+                            recentClaimedCodes.push(String(reqCode).trim());
+                            if (recentClaimedCodes.length > 20) recentClaimedCodes.shift();
+                        }
+                    }
+                }
+            } catch (_) { }
+
             const res = await origFetch(...args);
             try {
                 const reqUrl = typeof args[0] === 'string' ? args[0] : (args[0]?.url || '');
                 const parsedUrl = reqUrl ? new URL(reqUrl, location.origin) : null;
-                if (parsedUrl && parsedUrl.origin === location.origin && parsedUrl.pathname.startsWith('/api/')) {
+                if (!IS_BG_SYNC_FRAME && parsedUrl && parsedUrl.origin === location.origin && parsedUrl.pathname.startsWith('/api/')) {
                     const ct = res.headers?.get?.('content-type') || '';
                     if (/json/i.test(ct)) {
                         res.clone().json().then(data => {

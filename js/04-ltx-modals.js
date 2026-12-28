@@ -1510,6 +1510,56 @@ const LtxModal = (() => {
             return '';
         }
 
+        function claimLinksViaBgWindow(win, code, maxWaitMs = 6000) {
+            return new Promise((resolve) => {
+                const normTarget = LtxUtil.normalizeCode(code);
+                let done = false;
+                const collected = [];
+                const seen = new Set();
+                const addLinks = (arr) => {
+                    for (const l of arr || []) {
+                        if (l && !seen.has(l)) { seen.add(l); collected.push(l); }
+                    }
+                };
+                const ch = typeof BroadcastChannel === 'function' ? new BroadcastChannel('ltx_bg_sync_v1') : null;
+                let timer = null;
+
+                const finish = () => {
+                    if (done) return;
+                    done = true;
+                    window.removeEventListener('message', onMsg);
+                    if (ch) { ch.onmessage = null; ch.close(); }
+                    if (timer) clearTimeout(timer);
+                    resolve(collected);
+                };
+
+                const handle = (d) => {
+                    if (!d || done) return;
+                    if (d.type === 'LTX_API_CLAIM_RESULT' && Array.isArray(d.links)) {
+                        addLinks(d.links);
+                    } else if (d.type === 'LTX_BG_CLAIM_DONE' && (!d.code || LtxUtil.normalizeCode(d.code) === normTarget)) {
+                        if (Array.isArray(d.links)) addLinks(d.links);
+                        finish();
+                    }
+                };
+
+                const onMsg = (e) => {
+                    if (e.origin === location.origin) handle(e.data);
+                };
+                window.addEventListener('message', onMsg);
+                if (ch) ch.onmessage = (e) => handle(e.data);
+                timer = setTimeout(finish, maxWaitMs);
+
+                const cmd = { type: 'LTX_BG_CLAIM_LINKS', code };
+                if (ch) {
+                    try { ch.postMessage(cmd); } catch (_) { }
+                }
+                try {
+                    if (win && !win.closed) win.postMessage(cmd, location.origin);
+                } catch (_) { }
+            });
+        }
+
         function fetchServerItemViaBgWindow(code) {
             return new Promise((resolve) => {
                 if (!isBgSyncWinAlive()) {
@@ -1562,6 +1612,29 @@ const LtxModal = (() => {
                         const domCover = await waitForDomCover(bgSyncWin, code, 1500);
                         if (domCover) {
                             matched = matched ? { ...matched, cover: domCover } : { code, cover: domCover };
+                        }
+                    }
+
+                    // /api/resources/claim 기반 링크 수집 (link가 비어있거나 다중 리소스 중 일부만 있는 경우)
+                    if (matched) {
+                        const existingLinkLines = String(matched.link || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+                        const expectedResCount = Array.isArray(matched.resources)
+                            ? matched.resources.length
+                            : ((matched.hasLink || matched.linkId) ? 1 : 0);
+                        if (expectedResCount > 0 && existingLinkLines.length < expectedResCount) {
+                            const claimed = await claimLinksViaBgWindow(bgSyncWin, code, 6500);
+                            if (claimed.length > 0) {
+                                const mergedLinks = [];
+                                const seenLinks = new Set();
+                                for (const l of [...existingLinkLines, ...claimed]) {
+                                    if (l && !seenLinks.has(l)) { seenLinks.add(l); mergedLinks.push(l); }
+                                }
+                                matched = {
+                                    ...matched,
+                                    link: mergedLinks.join('\n'),
+                                    links: mergedLinks
+                                };
+                            }
                         }
                     }
 
@@ -1648,6 +1721,14 @@ const LtxModal = (() => {
                 if (prevEmpty) {
                     next[k] = v;
                     changedFields.push(k);
+                } else if ((k === 'link' || k === 'links') && !isUserEdited) {
+                    const prevArr = (Array.isArray(prevVal) ? prevVal : String(prevVal || '').split(/\r?\n/)).map(s => String(s || '').trim()).filter(Boolean);
+                    const nextArr = (Array.isArray(v) ? v : String(v || '').split(/\r?\n/)).map(s => String(s || '').trim()).filter(Boolean);
+                    const merged = Array.from(new Set([...prevArr, ...nextArr]));
+                    if (merged.length > prevArr.length || (k === 'link' && merged.join('\n') !== String(prevVal).trim())) {
+                        next[k] = k === 'links' ? merged : merged.join('\n');
+                        changedFields.push(k);
+                    }
                 } else if (!isUserEdited && JSON.stringify(prevVal) !== JSON.stringify(v)) {
                     next[k] = v;
                     changedFields.push(k);

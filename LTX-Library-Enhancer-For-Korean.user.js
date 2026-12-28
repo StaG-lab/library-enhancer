@@ -1,11 +1,11 @@
 // ==UserScript==
 // @name         LTX Library Enhancer For Korean Users
 // @namespace    https://github.com/StaG-lab/library-enhancer
-// @version      1.2.7
+// @version      1.2.8
 // @description  배우 한글/영문/초성 검색, 다중 명의(대표 이름) 통합 검색, JSON/CSV 내보내기, 외부 검색 사이트(extLink) 기능
 // @author       StaGV
 // @match        https://ltxlib.dpdns.org/*
-// @match        https://*.jasna-ltx-2cq.pages.dev/*
+// @match        https://jasna-ltx-2cq.pages.dev/*
 // @match        *://*/*
 // @connect      www.avdbs.com
 // @connect      www.google.com
@@ -27,15 +27,15 @@
 // @grant        unsafeWindow
 // @updateURL    https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/LTX-Library-Enhancer-For-Korean.user.js
 // @downloadURL  https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/LTX-Library-Enhancer-For-Korean.user.js
-// @resource     LTX_CSS https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/css/ltx-enhancer.css?v=1.2.7
-// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/01-ltx-utils-storage.js?v=1.2.7
-// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/02-ltx-actor-finder.js?v=1.2.7
-// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/03-ltx-card-dom.js?v=1.2.7
-// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/04-ltx-modals.js?v=1.2.7
-// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/05-ltx-api-hook.js?v=1.2.7
-// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/06-ltx-export-autoscroll.js?v=1.2.7
-// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/07-ltx-dom-enhancer.js?v=1.2.7
-// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/08-ltx-debug.js?v=1.2.7
+// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/06-ltx-export-autoscroll.js?v=1.2.8
+// @resource     LTX_CSS https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/css/ltx-enhancer.css?v=1.2.8
+// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/01-ltx-utils-storage.js?v=1.2.8
+// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/02-ltx-actor-finder.js?v=1.2.8
+// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/07-ltx-dom-enhancer.js?v=1.2.8
+// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/03-ltx-card-dom.js?v=1.2.8
+// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/05-ltx-api-hook.js?v=1.2.8
+// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/04-ltx-modals.js?v=1.2.8
+// @require      https://raw.githubusercontent.com/StaG-lab/library-enhancer/refs/heads/main/js/08-ltx-debug.js?v=1.2.8
 // @run-at       document-start
 // ==/UserScript==
 /* global DecompressionStream, LtxUtil, LtxUI, LtxActor, LtxCard, LtxIDB, LtxModal,
