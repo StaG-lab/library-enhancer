@@ -411,7 +411,15 @@ const LtxCard = (() => {
                         setTimeout(() => copyBtn.classList.remove('done'), 1200);
                     }
                 });
-                actionsEl.prepend(copyBtn);
+                actionsEl.style.display = 'flex';
+                actionsEl.style.alignItems = 'center';
+                actionsEl.style.gap = '6px';
+                const copyGroup = actionsEl.querySelector('.copy-group');
+                if (copyGroup) {
+                    actionsEl.insertBefore(copyBtn, copyGroup);
+                } else {
+                    actionsEl.prepend(copyBtn);
+                }
             }
         }
     }
@@ -822,7 +830,7 @@ const LtxCard = (() => {
                     <span class="meta-wrap"><span class="meta"><span class="date">${LtxUtil.escapeHtml(item.date || '')}</span>${item.maker ? `${item.date ? '<span class="sep">·</span>' : ''}<button class="maker" lang="ja" type="button">${LtxUtil.escapeHtml(item.maker)}</button>` : ''}</span></span>
                     ${item.subtitle ? `<a class="subtitle" href="${LtxUtil.escapeHtml(item.subtitle)}" target="_blank" rel="noopener noreferrer" download="">자</a>` : ''}
                 </div>
-                ${linkStr ? `<div class="actions"><button class="btn copy-btn" type="button" title="${LtxUtil.escapeHtml(linkStr)}">복사: ${LtxUtil.escapeHtml(sizeLabel)}</button><a class="btn add-btn" href="${LtxUtil.escapeHtml(detailUrl || '#')}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center;"><span class="add-long">상세 페이지</span><span class="add-short">상세</span></a></div>` : ''}
+                ${linkStr ? `<div class="actions"><button class="btn copy-btn" type="button" title="${LtxUtil.escapeHtml(linkStr)}">복사: ${LtxUtil.escapeHtml(sizeLabel)}</button>${detailUrl ? `<a class="btn add-btn ltx-detail-icon-btn" href="${LtxUtil.escapeHtml(detailUrl)}" target="_blank" rel="noopener noreferrer" title="${detailSite} 상세 페이지" aria-label="상세 페이지"><svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#i-external"></use></svg></a>` : ''}</div>` : ''}
             </div>
         `;
 

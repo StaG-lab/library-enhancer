@@ -1612,6 +1612,34 @@ button.tag-fav[aria-pressed="true"] svg {
     fill: currentColor !important;
 }
 
+/* 카드 하단 복사 버튼 옆 상세 페이지 아이콘 버튼 (copy-multi와 겹침 방지) */
+article.card .body .actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+article.card .body .actions .copy-btn {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+article.card .body .actions .copy-group,
+article.card .body .actions .copy-multi {
+    flex: 0 0 auto;
+}
+
+article.card .body .actions a.ltx-detail-icon-btn {
+    flex: 0 0 auto;
+    width: 32px;
+    min-width: 32px;
+    padding: 0;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
 /* 카드 로컬 데이터 편집 버튼 */
 .ltx-item-edit-btn {
     position: absolute;
