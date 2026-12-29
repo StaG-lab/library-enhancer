@@ -1582,7 +1582,7 @@ dialog.viewer[data-ltx-user-viewer="true"] p b {
 
 /* 로컬 즐겨찾기 배우 전용 컨테이너 (가상 스크롤 중첩/반복 방지) */
 #actor-panel .ltx-local-fav-list {
-    position: relative !important;
+    position: relative;
     display: flex !important;
     flex-direction: column !important;
     width: 100% !important;

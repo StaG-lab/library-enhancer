@@ -92,6 +92,31 @@ const LtxActor = (() => {
     let consecutiveFailures = 0;
     let currentBackoffMs = 0;
 
+    function normalizeFavoriteName(raw) {
+        let clean = String(raw || '').trim();
+        if (!clean) return '';
+        const parenMatch = clean.match(/^(.+?)\(([^)]+)\)$/);
+        if (parenMatch) {
+            const prefix = parenMatch[1].trim();
+            const suffix = parenMatch[2].trim();
+            const cached = actorCache.get(prefix);
+            if (cached && (!cached.eName || cached.eName.toLowerCase() === suffix.toLowerCase())) {
+                clean = prefix;
+            } else if (actorCountsMap.has(prefix) || favoriteJNames.has(prefix)) {
+                clean = prefix;
+            }
+        }
+        if (!actorCache.has(clean)) {
+            for (const entry of actorCache.values()) {
+                if (entry.kName === clean && entry.jName) {
+                    clean = entry.jName;
+                    break;
+                }
+            }
+        }
+        return clean;
+    }
+
     /* ------------------------------------------------------------------ *
      * 초기 캐시 마이그레이션 및 로드                                     *
      * ------------------------------------------------------------------ */
@@ -162,9 +187,13 @@ const LtxActor = (() => {
         }
 
         const rawFavorites = LtxUtil.store.get(FAVORITE_ACTORS_CACHE_KEY, []);
+        const rawFavCount = Array.isArray(rawFavorites) ? rawFavorites.length : 0;
+        let hadFavDirty = false;
         if (Array.isArray(rawFavorites)) {
             rawFavorites.forEach(n => {
-                const clean = String(n || '').trim();
+                const rawStr = String(n || '');
+                const clean = normalizeFavoriteName(rawStr);
+                if (!clean || clean !== rawStr || favoriteJNames.has(clean)) hadFavDirty = true;
                 if (clean) favoriteJNames.add(clean);
             });
         }
@@ -172,12 +201,18 @@ const LtxActor = (() => {
         try {
             const nativeFavs = JSON.parse(localStorage.getItem('ltx.favActors') || '[]');
             if (Array.isArray(nativeFavs)) {
+                if (nativeFavs.length !== favoriteJNames.size) hadFavDirty = true;
                 nativeFavs.forEach(n => {
-                    const clean = String(n || '').trim();
+                    const rawStr = String(n || '');
+                    const clean = normalizeFavoriteName(rawStr);
+                    if (!clean || clean !== rawStr || favoriteJNames.has(clean)) hadFavDirty = true;
                     if (clean) favoriteJNames.add(clean);
                 });
             }
         } catch (_) { }
+        if (hadFavDirty || rawFavCount !== favoriteJNames.size) {
+            saveFavoriteJNames();
+        }
 
         // 큐 일시정지 상태 복원
         try {
@@ -305,7 +340,7 @@ const LtxActor = (() => {
     function unionFavoriteJNames(names) {
         let changed = false;
         for (const n of names || []) {
-            const clean = String(n || '').trim();
+            const clean = normalizeFavoriteName(n);
             if (clean && !favoriteJNames.has(clean)) { favoriteJNames.add(clean); changed = true; }
         }
         if (changed) saveFavoriteJNames();
@@ -1061,19 +1096,26 @@ const LtxActor = (() => {
     }
 
     let lastFavPanelOpen = false;
+    let lastFavHeadHeight = 40;
 
     function renderLocalFavoriteRows() {
         const panel = document.querySelector('#actor-panel');
         if (!panel) return;
 
-        // 로컬 저장소(ltx_favorite_actors_v1) + 네이티브 키(ltx.favActors) 전체 병합
+        // 로컬 저장소(ltx_favorite_actors_v1) + 네이티브 키(ltx.favActors) 전체 병합 및 중복 정리
         const storedFavs = LtxUtil.store.get(FAVORITE_ACTORS_CACHE_KEY, []);
-        unionFavoriteJNames([
+        const nativeFavs = readNativeFavoriteActors();
+        const mergedFavs = unionFavoriteJNames([
             ...(Array.isArray(storedFavs) ? storedFavs : []),
-            ...readNativeFavoriteActors()
+            ...nativeFavs
         ]);
+        if (!mergedFavs && ((Array.isArray(storedFavs) && storedFavs.length !== favoriteJNames.size) || nativeFavs.length !== favoriteJNames.size)) {
+            saveFavoriteJNames();
+        }
         collectPanelActorAvatars(panel);
         highlightPanelFavoriteNames();
+
+        const sizer = panel.querySelector('#actor-panel > nav > div');
 
         // 즐겨찾기 섹션이 펼쳐진 경우에만 리스트 행 표시 (.fav-toggle.open)
         // 가상 스크롤로 fav-toggle이 DOM에서 언마운트되어도 직전 열림 상태(lastFavPanelOpen)를 유지해 목록이 수축하지 않도록 함
@@ -1084,17 +1126,27 @@ const LtxActor = (() => {
         const favOpen = favToggle ? lastFavPanelOpen : (lastFavPanelOpen || Boolean(panel.querySelector('.fav-list')));
         if (!favOpen) {
             panel.querySelectorAll('[data-ltx-local-fav="true"], [data-ltx-local-fav-list="true"]').forEach(el => el.remove());
+            if (sizer) sizer.style.minHeight = '';
             return;
         }
 
         const favHead = favToggle?.closest('#actor-panel > nav > div > div > div')
             || favToggle?.parentElement
             || panel.querySelector('.fav-head');
+        if (favHead && favHead.offsetHeight > 0) {
+            lastFavHeadHeight = favHead.offsetHeight;
+        }
         const win = favHead?.parentElement
             || panel.querySelector('#actor-panel > nav > div > div')
             || panel.querySelector('.virtual-window')
             || panel.querySelector('nav');
         if (!win) return;
+
+        const useAbsInSizer = Boolean(sizer && sizer !== win && sizer.tagName === 'DIV');
+        const host = useAbsInSizer ? sizer : win;
+        if (useAbsInSizer && getComputedStyle(sizer).position === 'static') {
+            sizer.style.position = 'relative';
+        }
 
         const countEl = panel.querySelector('.fav-count');
         if (countEl) {
@@ -1125,17 +1177,26 @@ const LtxActor = (() => {
         }
 
         // 로컬 즐겨찾기 전용 컨테이너(한 번에 전체 생성·한글 ㄱ~ㅎ 정렬)
+        // 가상 스크롤 윈도우(win)는 스크롤 시 translateY로 이동하므로, 그 상위 sizer(#actor-panel > nav > div)에 고정 배치한다.
         let listWrap = panel.querySelector('[data-ltx-local-fav-list="true"]');
         if (!listWrap) {
             listWrap = document.createElement('div');
             listWrap.dataset.ltxLocalFavList = 'true';
             listWrap.className = 'ltx-local-fav-list';
-            if (favHead) favHead.after(listWrap);
-            else win.prepend(listWrap);
-        } else if (favHead && favHead.nextElementSibling !== listWrap) {
-            favHead.after(listWrap);
-        } else if (!favHead && win.firstElementChild !== listWrap) {
-            win.prepend(listWrap);
+        }
+        if (useAbsInSizer) {
+            if (listWrap.parentElement !== host) host.appendChild(listWrap);
+            listWrap.style.position = 'absolute';
+            listWrap.style.top = `${lastFavHeadHeight}px`;
+            listWrap.style.left = '0';
+            listWrap.style.right = '0';
+        } else {
+            listWrap.style.position = 'relative';
+            listWrap.style.top = '';
+            listWrap.style.left = '';
+            listWrap.style.right = '';
+            if (favHead && favHead.nextElementSibling !== listWrap) favHead.after(listWrap);
+            else if (!favHead && win.firstElementChild !== listWrap) win.prepend(listWrap);
         }
 
         // 가상 스크롤 요소가 뒤에 겹치더라도 비치지 않도록 패널 배경색 동기화
@@ -1166,6 +1227,9 @@ const LtxActor = (() => {
                 applyRowAvatar(row, jName);
                 const sp = row.querySelector('span.name');
                 if (sp) bindActorSpan(sp);
+            }
+            if (useAbsInSizer && sizer) {
+                sizer.style.minHeight = `${lastFavHeadHeight + listWrap.offsetHeight}px`;
             }
             return;
         }
@@ -1219,6 +1283,9 @@ const LtxActor = (() => {
         }
         listWrap.replaceChildren(frag);
         for (const sp of createdSpans) bindActorSpan(sp);
+        if (useAbsInSizer && sizer) {
+            sizer.style.minHeight = `${lastFavHeadHeight + listWrap.offsetHeight}px`;
+        }
     }
 
     function syncPanelFavoriteStars(panel) {
