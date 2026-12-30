@@ -201,7 +201,10 @@ const LtxCard = (() => {
     }
 
     function getUserEditedEntry(code) {
-        if (typeof LtxIDB === 'undefined' || typeof LtxIDB.getUserEditedMap !== 'function') return null;
+        if (typeof LtxIDB === 'undefined') return null;
+        // 캐시된 맵+정규화 인덱스로 O(1) 조회 (구버전 폴백만 전수 스캔)
+        if (typeof LtxIDB.getUserEditedEntryFor === 'function') return LtxIDB.getUserEditedEntryFor(code);
+        if (typeof LtxIDB.getUserEditedMap !== 'function') return null;
         const map = LtxIDB.getUserEditedMap();
         const norm = LtxUtil.normalizeCode(code);
         if (!norm) return null;
@@ -424,8 +427,14 @@ const LtxCard = (() => {
         }
     }
 
-    function refreshUserPatchedCards() {
-        document.querySelectorAll('article.card').forEach(applyUserDataToCard);
+    function refreshUserPatchedCards(codes) {
+        const filter = (Array.isArray(codes) && codes.length)
+            ? new Set(codes.map(c => LtxUtil.normalizeCode(c)).filter(Boolean))
+            : null;
+        document.querySelectorAll('article.card').forEach(card => {
+            if (filter && !filter.has(LtxUtil.normalizeCode(card.dataset.code || ''))) return;
+            applyUserDataToCard(card);
+        });
     }
 
     const CARD_SCOPE_CACHE_KEY = 'ltx_card_scope_attr_v1';

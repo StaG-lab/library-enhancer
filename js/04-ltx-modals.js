@@ -2977,7 +2977,8 @@ const LtxModal = (() => {
             LtxIDB.items.set(newCode, updatedItem);
             LtxIDB.queueUpsert(updatedItem);
             await LtxIDB.flushUpserts();
-            if (editedFields.length > 0 || LtxIDB.getUserEditedMap()[newCode] || LtxIDB.getUserEditedMap()[oldCode]) {
+            const prevEditedMap = LtxIDB.getUserEditedMap();
+            if (editedFields.length > 0 || prevEditedMap[newCode] || prevEditedMap[oldCode]) {
                 LtxIDB.saveUserEditedItem(newCode, updatedItem, editedFields);
             }
 
@@ -2988,15 +2989,27 @@ const LtxModal = (() => {
             }
 
             LtxUI.closeActiveModal();
+            // 변경된 품번 카드와 변경 배우만 갱신 (전체 카드/스팬/태그 전수 새로고침은 수천 장 페이지에서 수 초 소요)
             if (typeof LtxCard !== 'undefined') {
-                LtxCard.refreshUserPatchedCards?.();
-                LtxCard.injectAliasActorCards?.(openListPickerModal, deps.notifyFn);
+                LtxCard.refreshUserPatchedCards?.([oldCode, newCode]);
                 LtxCard.syncActorPanelUserActors?.();
                 LtxCard.syncMovieDetailLocalData?.();
             }
-            LtxActor.refreshAllDomActorSpans();
-            LtxActor.refreshAllTagNames();
+            {
+                const touchedActors = new Set([
+                    ...(Array.isArray(prevItem.actors) ? prevItem.actors : []),
+                    ...(updatedItem.actors || [])
+                ]);
+                for (const a of touchedActors) {
+                    if (a) LtxActor.refreshAllDomActorSpans(String(a).trim());
+                }
+            }
             if (deps.notifyFn) deps.notifyFn('로컬 데이터 저장 완료');
+            // 앨리어스 카드 주입/태그 전체 갱신은 저장 완료 피드백 후 다음 프레임에 위임
+            requestAnimationFrame(() => {
+                if (typeof LtxCard !== 'undefined') LtxCard.injectAliasActorCards?.(openListPickerModal, deps.notifyFn);
+                if (actorChanged) LtxActor.refreshAllTagNames();
+            });
             if (onSaved) onSaved(newCode, updatedItem);
         });
     }

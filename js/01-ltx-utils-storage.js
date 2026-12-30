@@ -431,13 +431,22 @@ const LtxIDB = (() => {
         });
     }
 
+    // 저장된 맵 전체를 매 호출마다 JSON.parse 하면 카드별 조회가 O(카드수×맵크기)가 되므로 캐시한다.
+    let cachedUserEditedMap = null;
+    let cachedUserEditedNormIndex = null;
+
     function getUserEditedMap() {
+        if (cachedUserEditedMap) return cachedUserEditedMap;
         const raw = LtxUtil.store.get(USER_EDITED_KEY, {});
-        return (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+        cachedUserEditedMap = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+        cachedUserEditedNormIndex = null;
+        return cachedUserEditedMap;
     }
 
     function saveUserEditedMap(mapObj) {
-        LtxUtil.store.set(USER_EDITED_KEY, mapObj || {});
+        cachedUserEditedMap = mapObj || {};
+        cachedUserEditedNormIndex = null;
+        LtxUtil.store.set(USER_EDITED_KEY, cachedUserEditedMap);
     }
 
     function applyUserEditedFields(targetItem, entry) {
@@ -593,11 +602,15 @@ const LtxIDB = (() => {
         const rawTrim = String(code || '').trim();
         if (!rawTrim) return null;
         if (map[rawTrim]) return map[rawTrim];
-        const norm = String(rawTrim).toUpperCase();
-        for (const [k, v] of Object.entries(map)) {
-            if (String(k || '').trim().toUpperCase() === norm) return v;
+        // 정규화 키 인덱스 (맵이 바뀔 때만 재구축) — 엔트리 없는 카드도 전수 스캔하지 않는다.
+        if (!cachedUserEditedNormIndex) {
+            cachedUserEditedNormIndex = new Map();
+            for (const [k, v] of Object.entries(map)) {
+                const nk = LtxUtil.normalizeCode(k);
+                if (nk && !cachedUserEditedNormIndex.has(nk)) cachedUserEditedNormIndex.set(nk, v);
+            }
         }
-        return null;
+        return cachedUserEditedNormIndex.get(LtxUtil.normalizeCode(rawTrim)) || null;
     }
 
     function applyUserEditedToItem(item) {

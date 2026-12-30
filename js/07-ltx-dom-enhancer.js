@@ -81,7 +81,8 @@ function mountHeaderControls() {
     addDivider();
     addMenuItem('자동 스크롤', () => {
         if (isAutoScrolling) { toggleAutoScroll(); return; }
-        if (location.hostname === 'ltxlib.dpdns.org' && location.pathname === '/' && !location.search) { toggleAutoScroll(); return; }
+        const isLtxHost = location.hostname === 'ltxlib.dpdns.org' || location.hostname.endsWith('.jasna-ltx-2cq.pages.dev');
+        if (isLtxHost && location.pathname === '/' && !location.search) { toggleAutoScroll(); return; }
         sessionStorage.setItem(PENDING_AUTOSCROLL_KEY, '1');
         location.href = 'https://ltxlib.dpdns.org/';
     }, 'ltx-menu-autoscroll-label');

@@ -129,7 +129,7 @@ function handleMergeCsvFiles() {
 
 // 자동 스크롤
 const PENDING_AUTOSCROLL_KEY = 'ltx_pending_autoscroll_v1';
-let isAutoScrolling = false, scrollWorker = null, scrollFallback = null, idleTicks = 0, lastH = 0, lastCards = 0, lastAcc = 0;
+let isAutoScrolling = false, scrollWorker = null, scrollFallback = null, scrollWatchdog = null, idleTicks = 0, lastH = 0, lastCards = 0, lastAcc = 0;
 
 function updateMainButtonCounter(tempText) {
     const mainBtn = document.querySelector('.ltx-dataload-btn');
@@ -153,7 +153,8 @@ function flashStatus(msg, ms = 1800) {
 
 function stopAutoScroll(msg, completed = false) {
     isAutoScrolling = false;
-    if (scrollWorker) { scrollWorker.postMessage('stop'); scrollWorker.terminate(); scrollWorker = null; }
+    if (scrollWatchdog) { clearTimeout(scrollWatchdog); scrollWatchdog = null; }
+    if (scrollWorker) { try { scrollWorker.postMessage('stop'); } catch (e) { } scrollWorker.terminate(); scrollWorker = null; }
     if (scrollFallback) { clearInterval(scrollFallback); scrollFallback = null; }
     updateMainButtonCounter(msg);
     if (msg) setTimeout(() => { if (!isAutoScrolling) updateMainButtonCounter(); }, 2200);
@@ -192,14 +193,36 @@ function toggleAutoScroll() {
     lastCards = document.querySelectorAll('article.card').length;
     lastAcc = LtxIDB.items.size;
     updateMainButtonCounter();
+
+    const startFallback = () => {
+        if (!isAutoScrolling || scrollFallback) return;
+        if (scrollWatchdog) { clearTimeout(scrollWatchdog); scrollWatchdog = null; }
+        if (scrollWorker) { scrollWorker.terminate(); scrollWorker = null; }
+        scrollFallback = setInterval(runAutoScrollTick, 450);
+    };
+
     try {
         const blob = new Blob([`let t=null;self.onmessage=e=>{if(e.data==='start'){clearInterval(t);t=setInterval(()=>self.postMessage('tick'),450);}else{clearInterval(t);t=null;}};`], { type: 'application/javascript' });
         const url = URL.createObjectURL(blob);
-        scrollWorker = new Worker(url);
-        URL.revokeObjectURL(url);
-        scrollWorker.onmessage = () => { if (isAutoScrolling) runAutoScrollTick(); };
-        scrollWorker.postMessage('start');
+        const worker = new Worker(url);
+        scrollWorker = worker;
+        // 즉시 revoke 하면 워커 스크립트 로드 전에 URL이 사라져 조용히 실패할 수 있어 지연 해제
+        setTimeout(() => URL.revokeObjectURL(url), 3000);
+        let ticked = false;
+        worker.onmessage = () => {
+            if (!ticked) {
+                ticked = true;
+                if (scrollWatchdog) { clearTimeout(scrollWatchdog); scrollWatchdog = null; }
+            }
+            if (isAutoScrolling) runAutoScrollTick();
+        };
+        // CSP 등으로 워커가 차단되면 생성 시점이 아닌 비동기 onerror로 알려지므로 폴백으로 전환
+        worker.onerror = () => startFallback();
+        scrollWatchdog = setTimeout(() => { if (isAutoScrolling && !ticked) startFallback(); }, 1200);
+        worker.postMessage('start');
     } catch (e) {
-        scrollFallback = setInterval(runAutoScrollTick, 450);
+        startFallback();
     }
+    // 워커가 첫 틱을 보내기 전에도 즉시 한 번 스크롤한다
+    if (isAutoScrolling) runAutoScrollTick();
 }
