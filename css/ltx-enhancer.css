@@ -1138,7 +1138,7 @@ article.card:focus-within .ltx-ext-menu-wrap,
     display: flex;
     flex-direction: column;
     gap: 10px;
-    height: min(680px, 78vh);
+    height: min(480px, 78vh);
     max-height: 78vh;
 }
 
@@ -1599,7 +1599,7 @@ dialog.viewer[data-ltx-user-viewer="true"] p b {
     z-index: 5;
 }
 
-#actor-panel .ltx-local-fav-list > [data-ltx-local-fav="true"] {
+#actor-panel .ltx-local-fav-list>[data-ltx-local-fav="true"] {
     position: relative !important;
     top: auto !important;
     left: auto !important;
@@ -1608,7 +1608,7 @@ dialog.viewer[data-ltx-user-viewer="true"] p b {
 }
 
 /* 즐겨찾기 배우 이름(span.name) 노란색 강조 (로컬 즐겨찾기 멤버에만 .ltx-local-fav-name 부여) */
-#actor-panel > nav > div > div > button > span.name.ltx-local-fav-name,
+#actor-panel>nav>div>div>button>span.name.ltx-local-fav-name,
 #actor-panel span.name.ltx-local-fav-name,
 div.fav-list button>span.name.ltx-local-fav-name {
     color: #facc15 !important;
