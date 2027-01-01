@@ -1223,6 +1223,7 @@ const LtxActor = (() => {
 
         if (sameOrder) {
             for (const row of existingRows) {
+                row.querySelector(':scope > b.new')?.remove();
                 const jName = (row.dataset.ltxFavJname || '').trim();
                 applyRowAvatar(row, jName);
                 const sp = row.querySelector('span.name');
@@ -1244,6 +1245,7 @@ const LtxActor = (() => {
         const createdSpans = [];
         for (const jName of sortedFavs) {
             const row = template.cloneNode(true);
+            row.querySelector(':scope > b.new')?.remove();
             row.dataset.ltxLocalFav = 'true';
             row.dataset.ltxFavJname = jName;
             row.classList.remove('on', 'active', 'selected');
