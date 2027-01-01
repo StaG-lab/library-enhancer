@@ -1287,6 +1287,8 @@ const LtxModal = (() => {
     // 3.누락 데이터 점검 및 정리 모달
     function openIdbAuditModal() {
         let filterType = 'all_missing', query = '', editingCode = null;
+        const AUDIT_PAGE_SIZE = 50;
+        let auditPage = 1;
         const selectedCodes = new Set();
 
         const { modal } = LtxUI.createModal({
@@ -1310,10 +1312,12 @@ const LtxModal = (() => {
                 </div>
                 <div class="ltx-audit-sync-status" id="idb-sync-status" style="display:none;"></div>
                 <div class="ltx-modal-body" id="idb-audit-body"></div>
+                <div class="ltx-modal-footer-pagination" id="idb-audit-pagination" style="display:none;"></div>
             `
         });
 
         const bodyEl = modal.querySelector('#idb-audit-body');
+        const paginationEl = modal.querySelector('#idb-audit-pagination');
         const selCntEl = modal.querySelector('#idb-sel-cnt');
         const syncAllBtn = modal.querySelector('#idb-sync-all');
         const syncStatusEl = modal.querySelector('#idb-sync-status');
@@ -2027,6 +2031,18 @@ const LtxModal = (() => {
             return panel;
         }
 
+        function renderAuditPagination(total, start, end) {
+            if (!total) { paginationEl.style.display = 'none'; paginationEl.innerHTML = ''; return; }
+            const totalPages = Math.max(1, Math.ceil(total / AUDIT_PAGE_SIZE));
+            paginationEl.style.display = 'flex';
+            paginationEl.innerHTML = `<span class="ltx-page-info">전체 ${total}건 중 ${start + 1}~${end}건 (${auditPage}/${totalPages}p)</span><div class="ltx-page-controls"><button type="button" class="ltx-mini-btn pg-first" ${auditPage <= 1 ? 'disabled' : ''}>|◀ 처음</button><button type="button" class="ltx-mini-btn pg-prev" ${auditPage <= 1 ? 'disabled' : ''}>◀ 이전</button><button type="button" class="ltx-mini-btn pg-next" ${end >= total ? 'disabled' : ''}>다음 ▶</button><button type="button" class="ltx-mini-btn pg-last" ${end >= total ? 'disabled' : ''}>끝 ▶|</button></div>`;
+            const goToPage = (p) => { auditPage = Math.min(Math.max(1, p), totalPages); bodyEl.scrollTop = 0; renderAudit(); };
+            paginationEl.querySelector('.pg-first').addEventListener('click', () => goToPage(1));
+            paginationEl.querySelector('.pg-prev').addEventListener('click', () => goToPage(auditPage - 1));
+            paginationEl.querySelector('.pg-next').addEventListener('click', () => goToPage(auditPage + 1));
+            paginationEl.querySelector('.pg-last').addEventListener('click', () => goToPage(totalPages));
+        }
+
         function renderAudit() {
             const userEditedMap = LtxIDB.getUserEditedMap();
             const userEditedCount = Object.keys(userEditedMap).length;
@@ -2091,11 +2107,16 @@ const LtxModal = (() => {
             }
             pool = pool.slice().sort((a, b) => getAuditTimestamp(a.item) - getAuditTimestamp(b.item));
             currentFiltered = pool;
+            const totalPages = Math.max(1, Math.ceil(pool.length / AUDIT_PAGE_SIZE));
+            if (auditPage > totalPages) auditPage = totalPages;
+            if (auditPage < 1) auditPage = 1;
+            const pageStart = (auditPage - 1) * AUDIT_PAGE_SIZE;
+            const pageEnd = Math.min(pool.length, pageStart + AUDIT_PAGE_SIZE);
             selCntEl.textContent = String(selectedCodes.size);
             bodyEl.innerHTML = pool.length ? '' : `<div class="ltx-modal-empty">${filterType === 'user_edited' ? '누락이 보완된 작품이 없습니다.' : '누락된 작품이 없습니다.'}</div>`;
 
             const frag = document.createDocumentFragment();
-            for (const { item, mt, ml, ma, mc, isUserEdited } of pool.slice(0, 100)) {
+            for (const { item, mt, ml, ma, mc, isUserEdited } of pool.slice(pageStart, pageEnd)) {
                 const tags = [mt && 'title 없음', ml && 'link 없음', ma && 'actors 없음', mc && 'cover 없음'].filter(Boolean);
                 const dateLabel = formatAuditDate(item);
                 const wrap = document.createElement('div');
@@ -2186,16 +2207,18 @@ const LtxModal = (() => {
                 frag.appendChild(wrap);
             }
             bodyEl.appendChild(frag);
+            renderAuditPagination(pool.length, pageStart, pageEnd);
         }
 
         modal.querySelectorAll('.ltx-modal-tab').forEach(t => t.addEventListener('click', () => {
             filterType = t.dataset.filter;
+            auditPage = 1;
             selectedCodes.clear();
             editingCode = null;
             modal.querySelectorAll('.ltx-modal-tab').forEach(b => b.classList.toggle('active', b === t));
             renderAudit();
         }));
-        modal.querySelector('#idb-audit-search').addEventListener('input', (e) => { query = e.target.value.trim(); renderAudit(); });
+        modal.querySelector('#idb-audit-search').addEventListener('input', (e) => { query = e.target.value.trim(); auditPage = 1; renderAudit(); });
         syncAllBtn.addEventListener('click', async () => {
             if (isBatchSyncing) {
                 batchSyncAborted = true;

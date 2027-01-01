@@ -1138,6 +1138,16 @@ article.card:focus-within .ltx-ext-menu-wrap,
     display: flex;
     flex-direction: column;
     gap: 10px;
+    height: min(680px, 78vh);
+    max-height: 78vh;
+}
+
+/* 편집 필드 영역만 내부 스크롤 (저장/취소 버튼은 패널 하단 고정) */
+.ltx-audit-edit-panel .ltx-audit-edit-grid {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding-right: 4px;
 }
 
 .ltx-audit-popup-bar {
